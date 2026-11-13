@@ -23,6 +23,9 @@ FUNCTION_CARDS = ("J", "Q", "K", "JK")
 SCHEMA_VERSION = 1
 OBSERVATION_DECAY = 0.98
 OBSERVATION_CONFIDENCE_GAMES = 10
+# Park-Miller generator: every product stays exact in a JavaScript double.
+PLANNING_MODULUS = 2147483647
+PLANNING_MULTIPLIER = 48271
 
 # Scores are normalized before Gaussian noise is added.  The values below are
 # deliberately readable and are verified by the balance simulation tests.
@@ -65,12 +68,28 @@ DIFFICULTY_PROFILES: dict[str, dict[str, float | int]] = {
         "opponent_weight": 0.35,
         "opponent_weight_min": 0.08,
         "opponent_weight_max": 0.65,
+        "exploit_cap": 0.90,
+        "planning_exact_cards": 3,
         "planning_samples": 4,
-        "planning_width": 6,
-        "planning_iterations": 24,
-        "solver_iterations": 768,
     },
 }
+
+# Shared constants of the expert search and opponent model.  Exported so the
+# browser runtime never keeps its own copy.
+EXPERT_MODEL: dict[str, float] = {
+    "match_equity_scale": 24.0,
+    "round_win_prior": 0.47,
+    "round_draw_prior": 0.06,
+    "smoothing": 0.5,
+    "fast_decay": 0.7,
+    "score_decay": 0.9,
+    "edge_fast_rate": 0.4,
+    "trust_full_edge": 0.5,
+    "trust_min_samples": 8.0,
+}
+NUMBER_EXPERTS = ("position", "recent", "after_own", "after_cpu", "reaction")
+REACTION_OUTCOMES = ("w", "d", "l")
+RANK_CLASSES = ("low", "mid", "high")
 
 FUNCTION_RESERVE_VALUE = {"J": 0.8, "Q": 0.8, "K": 1.2, "JK": 1.8}
 
@@ -136,10 +155,28 @@ def _empty_function_counts() -> dict[str, Any]:
     }
 
 
+def _empty_card_table() -> dict[str, dict[str, float]]:
+    return {str(card): {str(next_card): 0.0 for next_card in NUMBER_CARDS} for card in NUMBER_CARDS}
+
+
+def _empty_number_model() -> dict[str, Any]:
+    return {
+        "position_fast": _empty_number_counts(),
+        "after_own": _empty_card_table(),
+        "after_cpu": _empty_card_table(),
+        "reaction": {outcome: {name: 0.0 for name in RANK_CLASSES} for outcome in REACTION_OUTCOMES},
+        "scores": {name: 0.0 for name in NUMBER_EXPERTS},
+        "edge": 0.0,
+        "samples": 0.0,
+        "edge_fast": 0.0,
+    }
+
+
 def empty_observations() -> dict[str, Any]:
     return {
         "completed_sequences": 0,
         "number_counts": _empty_number_counts(),
+        "number_model": _empty_number_model(),
         "function_counts": _empty_function_counts(),
         "function_contexts": {},
         "function_tactics": {"samples": 0.0, "advantage": 0.0},
@@ -192,49 +229,18 @@ def score_number_actions(
     round_index: int,
     difficulty: str,
     observations: Mapping[str, Any] | None = None,
-    *,
-    advanced_context: Mapping[str, Any] | None = None,
 ) -> dict[int, float]:
+    """Noisy-difficulty scoring: bounded lookahead against position habits."""
+
     cpu_cards = tuple(sorted(set(cpu_remaining)))
     player_cards = tuple(sorted(set(player_remaining)))
     if not cpu_cards or len(cpu_cards) != len(player_cards):
         raise ValueError("Both sides must have the same non-zero number of cards")
-    if difficulty == "expert" and advanced_context is not None:
-        return _score_advanced_numbers(cpu_cards, player_cards, round_index, observations, advanced_context)
 
     profile = _profile(difficulty)
     depth = min(int(profile["lookahead"]), len(cpu_cards))
     prediction = predict_number_distribution(
         player_cards, round_index, difficulty, observations
-    )
-
-    # Each hypothetical round uses the same completed-game observations.
-    # Cache only within this decision so newly recorded habits cannot go stale.
-    @lru_cache(maxsize=None)
-    def predict_future(remaining: tuple[int, ...], index: int) -> dict[int, float]:
-        return predict_number_distribution(remaining, index, difficulty, observations)
-
-    @lru_cache(maxsize=None)
-    def expert_future(cpu: tuple[int, ...], player: tuple[int, ...], diff: int) -> float:
-        if not cpu:
-            return _terminal_utility(diff)
-        index = round_index + len(cpu_cards) - len(cpu)
-        distribution = predict_future(player, index)
-        return max(
-            sum(
-                probability * expert_future(
-                    tuple(card for card in cpu if card != cpu_card),
-                    tuple(card for card in player if card != player_card),
-                    diff + round_payoff(cpu_card, player_card),
-                )
-                for player_card, probability in distribution.items()
-            )
-            for cpu_card in cpu
-        )
-
-    use_history_search = difficulty == "expert" and observations and any(
-        sum(float(value) for value in row.values()) > 0
-        for row in observations.get("number_counts", [])
     )
     scores: dict[int, float] = {}
     for cpu_card in cpu_cards:
@@ -243,12 +249,7 @@ def score_number_actions(
         for player_card, probability in prediction.items():
             next_player = tuple(card for card in player_cards if card != player_card)
             new_diff = score_diff + round_payoff(cpu_card, player_card)
-            continuation = (
-                expert_future(next_cpu, next_player, new_diff)
-                if use_history_search
-                else _future_value(next_cpu, next_player, new_diff, depth - 1)
-            )
-            score += probability * continuation
+            score += probability * _future_value(next_cpu, next_player, new_diff, depth - 1)
         scores[cpu_card] = score
     return scores
 
@@ -262,10 +263,6 @@ def _choose_from_scores(
 ) -> Any:
     profile = _profile(difficulty)
     actions = list(scores)
-    if difficulty == "expert":
-        best = max(scores.values())
-        # Randomize equivalent choices, never replace a winning move with noise.
-        return rng.choice([action for action in actions if scores[action] >= best - 1e-9])
     random_key = "function_random_rate" if phase == "function" else "random_rate"
     blunder_key = "function_blunder_rate" if phase == "function" else "blunder_rate"
     sigma_key = "function_noise_sigma" if phase == "function" else "noise_sigma"
@@ -283,6 +280,16 @@ def _choose_from_scores(
     )
 
 
+def _draw(distribution: Mapping[Any, float], rng: random.Random) -> Any:
+    roll = rng.random()
+    cumulative = 0.0
+    for action, probability in distribution.items():
+        cumulative += probability
+        if roll < cumulative:
+            return action
+    return next(reversed(distribution))
+
+
 def choose_number_card(
     cpu_remaining: Sequence[int],
     player_remaining: Sequence[int],
@@ -292,18 +299,22 @@ def choose_number_card(
     observations: Mapping[str, Any] | None = None,
     rng: random.Random | None = None,
     *,
+    cpu_history: Sequence[int] = (),
+    player_history: Sequence[int] = (),
     advanced_context: Mapping[str, Any] | None = None,
 ) -> int:
+    rng = rng or random.Random()
+    if difficulty == "expert":
+        seed = rng.randrange(PLANNING_MODULUS - 1)
+        return int(_draw(expert_number_distribution(
+            cpu_remaining, player_remaining, score_diff, round_index, observations,
+            cpu_history=cpu_history, player_history=player_history,
+            advanced_context=advanced_context, planning_seed=seed,
+        ), rng))
     scores = score_number_actions(
-        cpu_remaining,
-        player_remaining,
-        score_diff,
-        round_index,
-        difficulty,
-        observations,
-        advanced_context=advanced_context,
+        cpu_remaining, player_remaining, score_diff, round_index, difficulty, observations,
     )
-    return int(_choose_from_scores(scores, difficulty, rng or random.Random(), 5.0))
+    return int(_choose_from_scores(scores, difficulty, rng, 5.0))
 
 
 def _apply_jq(board: list[int], card: str, position: int) -> None:
@@ -457,19 +468,15 @@ def choose_function_action(
     difficulty: str = "intermediate",
     observations: Mapping[str, Any] | None = None,
     rng: random.Random | None = None,
+    *,
+    player_major_score: int = 0,
+    minor_lead: int = 0,
 ) -> tuple[str, int]:
     if difficulty == "expert":
-        distribution = expert_function_distribution(
-            cpu_board, player_board, cpu_cards, player_cards,
-            cpu_major_score, observations,
-        )
-        roll = (rng or random.Random()).random()
-        cumulative = 0.0
-        for action, probability in distribution.items():
-            cumulative += probability
-            if roll < cumulative:
-                return action
-        return next(reversed(distribution))
+        return _draw(expert_function_distribution(
+            cpu_board, player_board, cpu_cards, player_cards, cpu_major_score, observations,
+            player_major_score=player_major_score, minor_lead=minor_lead,
+        ), rng or random.Random())
     scores = score_function_actions(
         cpu_board,
         player_board,
@@ -484,41 +491,101 @@ def choose_function_action(
     )
 
 
-def _solve_matrix(matrix: Sequence[Sequence[float]], iterations: int, prune: bool = True) -> list[float]:
-    """Approximate a simultaneous zero-sum policy with fictitious play.
+def _simplex(rows: Sequence[Sequence[float]]) -> list[float]:
+    """Exact maximin mix of the row player for strictly positive payoffs.
 
-    Remove dominated rows before mixing. Unlike per-action worst-case
-    scoring, the opponent must counter the distribution, not see the drawn move.
+    Solves the column player LP (max sum z, A z <= 1) from the slack basis;
+    the row strategy is read from the dual values.  The Bland rule and explicit
+    loops keep every pivot identical in Python and JavaScript.
     """
-    # Integer payoffs keep equivalent J/Q effects tied in Python and JavaScript.
-    matrix = [[math.floor(value * 1e8 + 0.5) for value in row] for row in matrix]
-    active = [
-        i for i, row in enumerate(matrix)
-        if not prune or not any(
-            all(b >= a - 1e-9 for a, b in zip(row, other))
-            and any(b > a + 1e-9 for a, b in zip(row, other))
-            for j, other in enumerate(matrix) if j != i
-        )
-    ]
-    rows = [matrix[i] for i in active]
-    row_totals = [sum(row) / len(row) for row in rows]
-    column_totals = [0.0] * len(rows[0])
-    counts = [0] * len(rows)
-    for step in range(iterations):
-        # Rotate tie order to avoid a systematic first-card preference.
-        chosen = max(
-            ((step + i) % len(rows) for i in range(len(rows))),
-            key=row_totals.__getitem__,
-        )
-        counts[chosen] += 1
-        for column, value in enumerate(rows[chosen]):
-            column_totals[column] += value
-        reply = min(range(len(column_totals)), key=column_totals.__getitem__)
-        for i, row in enumerate(rows):
-            row_totals[i] += row[reply]
+    m, n = len(rows), len(rows[0])
+    width = n + m + 1
+    table = []
+    for i, row in enumerate(rows):
+        line = list(row) + [0.0] * m + [1.0]
+        line[n + i] = 1.0
+        table.append(line)
+    objective = [-1.0] * n + [0.0] * (m + 1)
+    basis = [n + i for i in range(m)]
+    for _ in range(400):
+        enter = -1
+        for j in range(n + m):
+            if objective[j] < -1e-9:
+                enter = j
+                break
+        if enter < 0:
+            break
+        leave = -1
+        best = 0.0
+        for i in range(m):
+            pivot = table[i][enter]
+            if pivot <= 1e-9:
+                continue
+            ratio = table[i][width - 1] / pivot
+            if leave < 0 or ratio < best - 1e-12 or (ratio <= best + 1e-12 and basis[i] < basis[leave]):
+                leave = i
+                best = ratio
+        if leave < 0:
+            break
+        pivot_row = table[leave]
+        pivot = pivot_row[enter]
+        for j in range(width):
+            pivot_row[j] /= pivot
+        for i in range(m):
+            factor = table[i][enter]
+            if i == leave or factor == 0.0:
+                continue
+            line = table[i]
+            for j in range(width):
+                line[j] -= factor * pivot_row[j]
+        factor = objective[enter]
+        for j in range(width):
+            objective[j] -= factor * pivot_row[j]
+        basis[leave] = enter
+    weights = [max(0.0, objective[n + i]) for i in range(m)]
+    total = 0.0
+    for value in weights:
+        total += value
+    if total <= 0:
+        return [1.0 / m] * m
+    return [value / total for value in weights]
+
+
+def _solve_matrix(matrix: Sequence[Sequence[float]], prune: bool = True) -> list[float]:
+    """Exact mixed strategy of a simultaneous zero-sum matrix game.
+
+    The opponent must counter the distribution, not the drawn move.  Identical
+    actions (for example J on one slot and Q on its neighbour) share their
+    probability evenly, and weakly dominated actions are dropped when pruning.
+    """
+    # Integer payoffs keep both runtimes on the same pivots.
+    scaled = [tuple(math.floor(value * 1e8 + 0.5) for value in row) for row in matrix]
+    groups: dict[tuple[int, ...], list[int]] = {}
+    for i, row in enumerate(scaled):
+        groups.setdefault(row, []).append(i)
+    rows = list(groups)
+    if prune:
+        rows = [row for row in rows if not any(
+            other != row and all(b >= a for a, b in zip(row, other)) for other in rows
+        )]
+    columns: list[tuple[int, ...]] = []
+    seen = set()
+    for j in range(len(scaled[0])):
+        column = tuple(row[j] for row in rows)
+        if column not in seen:
+            seen.add(column)
+            columns.append(column)
+    if len(rows) == 1:
+        solution = [1.0]
+    else:
+        low = min(min(column) for column in columns)
+        solution = _simplex([[(column[i] - low) / 1e8 + 1.0 for column in columns]
+                             for i in range(len(rows))])
     probabilities = [0.0] * len(matrix)
-    for i, count in zip(active, counts):
-        probabilities[i] = count / iterations
+    for row, probability in zip(rows, solution):
+        members = groups[row]
+        for i in members:
+            probabilities[i] = probability / len(members)
     return probabilities
 
 
@@ -538,16 +605,64 @@ def opponent_counter_weight(observations: Mapping[str, Any] | None = None) -> fl
     return (1.0 - confidence) * float(profile["opponent_weight"]) + confidence * learned
 
 
+def _match_after(cpu_major: int, player_major: int, major_round: int,
+                 minor_lead: int, major: int) -> tuple[bool, float]:
+    """Return (match finished, CPU equity in [-1, 1]) once a major round resolves.
+
+    `minor_lead` is the cumulative small-point lead including this round.
+    """
+    cpu = cpu_major + (1 if major > 0 else 0)
+    player = player_major + (1 if major < 0 else 0)
+    sign = (minor_lead > 0) - (minor_lead < 0)
+    if cpu >= 2 or player >= 2 or (major_round >= 3 and cpu != player) or major_round >= 4:
+        return True, float((cpu > player) - (cpu < player) or sign)
+    return False, _match_equity(cpu, player, major_round + 1, sign)
+
+
+@lru_cache(maxsize=None)
+def _match_equity(cpu_major: int, player_major: int, major_round: int, minor_sign: int) -> float:
+    """Equity before a major round, with a neutral prior for unplayed rounds."""
+    win = EXPERT_MODEL["round_win_prior"]
+    draw = EXPERT_MODEL["round_draw_prior"]
+    return (win * _match_after(cpu_major, player_major, major_round, minor_sign, 1)[1]
+            + draw * _match_after(cpu_major, player_major, major_round, minor_sign, 0)[1]
+            + win * _match_after(cpu_major, player_major, major_round, minor_sign, -1)[1])
+
+
+def _match_context(cpu_cards: Sequence[str], cpu_major: int = 0, player_major: int = 0,
+                   minor_lead: int = 0) -> tuple[int, int, int, int]:
+    # One function card is spent per major round, so the hand size dates the round.
+    return (int(cpu_major), int(player_major), min(4, max(1, 5 - len(cpu_cards))), int(minor_lead))
+
+
 def _function_actions(cards: Sequence[str]) -> tuple[tuple[str, int], ...]:
     return tuple((card, position) for card in FUNCTION_CARDS if card in cards
                  for position in ([1] if card == "JK" else range(1, 6)))
 
 
+_PAYOFF = tuple(tuple(round_payoff(cpu, player) if cpu and player else 0
+                      for player in range(6)) for cpu in range(6))
+
+
+@lru_cache(maxsize=None)
+def _function_slots(cpu_actions, player_actions):
+    """Where each resolved slot comes from; the rules only permute ten cards."""
+    slots = []
+    for action in cpu_actions:
+        row = []
+        for reply in player_actions:
+            cpu, player = resolve_function_actions(range(5), range(5, 10), action, reply)
+            row.append(tuple(zip(cpu, player)))
+        slots.append(tuple(row))
+    return tuple(slots)
+
+
 @lru_cache(maxsize=4096)
 def _function_diffs(cpu_board, player_board, cpu_actions, player_actions):
-    return tuple(tuple(board_score_diff(*resolve_function_actions(
-        cpu_board, player_board, action, reply
-    )) for reply in player_actions) for action in cpu_actions)
+    cards = cpu_board + player_board
+    return tuple(tuple(
+        sum([_PAYOFF[cards[cpu]][cards[player]] for cpu, player in pairs]) for pairs in row
+    ) for row in _function_slots(cpu_actions, player_actions))
 
 
 def _function_model(cpu_cards, player_cards, observations):
@@ -562,29 +677,55 @@ def _function_model(cpu_cards, player_cards, observations):
     return actions, replies, prediction, opponent_counter_weight(observations)
 
 
-def _evaluate_functions(cpu_board, player_board, cpu_cards, cpu_major_score, model, iterations):
-    actions, replies, prediction, weight = model
-    diffs = _function_diffs(tuple(cpu_board), tuple(player_board), actions, replies)
-    profile = _profile("expert")
-    matrix = []
-    guaranteed = []
+def _function_utilities(diffs, actions, cpu_cards, match):
+    """Match-aware CPU utility of every (action, reply) cell.
+
+    A round is worth what it changes in match equity: losing at the player
+    match point ends everything, a drawn round can already win the match, and
+    reserve cost only applies while later rounds still exist.
+    """
+    cpu_major, player_major, major_round, minor_lead = match
+    scale = EXPERT_MODEL["match_equity_scale"]
+    reserve_weight = float(_profile("expert")["reserve_weight"]) if len(cpu_cards) > 1 else 0.0
+    stakes: dict[int, tuple[float, bool]] = {}
+    utilities = []
     for action, row in zip(actions, diffs):
+        reserve = reserve_weight * FUNCTION_RESERVE_VALUE[action[0]]
         outcomes = []
         for diff in row:
-            major = 1 if diff > 0 else -1 if diff < 0 else 0
-            clinch = 2.0 if major > 0 and cpu_major_score >= 1 else 0.0
-            reserve = (float(profile["reserve_weight"]) * FUNCTION_RESERVE_VALUE[action[0]]
-                       if len(cpu_cards) > 1 and not clinch else 0.0)
-            outcomes.append(12.0 * major + diff + clinch - reserve)
-        expected = sum(value * p for value, p in zip(outcomes, prediction))
+            if diff not in stakes:
+                finished, equity = _match_after(
+                    cpu_major, player_major, major_round, minor_lead + diff,
+                    (diff > 0) - (diff < 0),
+                )
+                stakes[diff] = (scale * equity + diff, finished)
+            base, finished = stakes[diff]
+            outcomes.append(base if finished else base - reserve)
+        utilities.append(outcomes)
+    return utilities
+
+
+def _evaluate_functions(cpu_board, player_board, cpu_cards, match, model, prune=True):
+    actions, replies, prediction, weight = model
+    diffs = _function_diffs(tuple(cpu_board), tuple(player_board), actions, replies)
+    matrix = []
+    guaranteed = []
+    for row, outcomes in zip(diffs, _function_utilities(diffs, actions, cpu_cards, match)):
+        expected = 0.0
+        for value, p in zip(outcomes, prediction):
+            expected += value * p
         matrix.append([weight * value + (1.0 - weight) * expected for value in outcomes])
         guaranteed.append(min(row) > 0)
     has_forced_win = any(guaranteed)
     candidates = [i for i in range(len(actions)) if guaranteed[i] or not has_forced_win]
     selected = [matrix[i] for i in candidates]
-    probabilities = _solve_matrix(selected, iterations, prune=iterations >= 100)
-    value = min(sum(p * row[column] for p, row in zip(probabilities, selected))
-                for column in range(len(replies)))
+    probabilities = _solve_matrix(selected, prune)
+    value = math.inf
+    for column in range(len(replies)):
+        total = 0.0
+        for p, row in zip(probabilities, selected):
+            total += p * row[column]
+        value = min(value, total)
     return {actions[i]: p for i, p in zip(candidates, probabilities) if p > 0}, value
 
 
@@ -595,18 +736,234 @@ def expert_function_distribution(
     player_cards: Sequence[str],
     cpu_major_score: int = 0,
     observations: Mapping[str, Any] | None = None,
+    *,
+    player_major_score: int = 0,
+    minor_lead: int = 0,
 ) -> dict[tuple[str, int], float]:
     """Mix counterplay with exploitation of observed, legal opponent actions."""
     model = _function_model(cpu_cards, player_cards, observations)
-    return _evaluate_functions(cpu_board, player_board, cpu_cards, cpu_major_score,
-                               model, int(_profile("expert")["solver_iterations"]))[0]
+    match = _match_context(cpu_cards, cpu_major_score, player_major_score, minor_lead)
+    return _evaluate_functions(cpu_board, player_board, cpu_cards, match, model)[0]
 
 
-def _score_advanced_numbers(cpu_cards, player_cards, round_index, observations, context):
-    """Bounded, open-loop rollouts through function resolution; replan on reveal.
+def _rank_class(card, remaining):
+    if card == remaining[-1]:
+        return "high"
+    return "low" if card == remaining[0] else "mid"
 
-    Stratified opponent scenarios come only from observations. A CPU continuation
-    is shared across scenarios, so it cannot react to an unrevealed future card.
+
+def _expert_predictions(observations, remaining, round_index, prev_player, prev_cpu):
+    """One distribution per NUMBER_EXPERTS entry over the sorted remaining cards."""
+    alpha = EXPERT_MODEL["smoothing"]
+    model = observations.get("number_model") or {}
+
+    def smooth(counts):
+        values = [float(counts.get(str(card), 0.0)) + alpha for card in remaining]
+        total = 0.0
+        for value in values:
+            total += value
+        return [value / total for value in values]
+
+    def row(rows):
+        return rows[round_index] if round_index < len(rows) else {}
+
+    predictions = [
+        smooth(row(observations.get("number_counts", []))),
+        smooth(row(model.get("position_fast", []))),
+        smooth(model.get("after_own", {}).get(str(prev_player), {})),
+        smooth(model.get("after_cpu", {}).get(str(prev_cpu), {})),
+    ]
+    counts = {}
+    if prev_player and prev_cpu:
+        outcome = REACTION_OUTCOMES[round_payoff(prev_cpu, prev_player) + 1]
+        counts = model.get("reaction", {}).get(outcome, {})
+    classes = [_rank_class(card, remaining) for card in remaining]
+    total = 0.0
+    for name in RANK_CLASSES:
+        if name in classes:
+            total += float(counts.get(name, 0.0)) + alpha
+    predictions.append([(float(counts.get(name, 0.0)) + alpha) / total / classes.count(name)
+                        for name in classes])
+    return predictions
+
+
+def _mix_predictions(scores, predictions, count):
+    """Hedge over the experts; an implicit uniform expert keeps weight one."""
+    weights = [math.exp(max(-50.0, min(50.0, float(scores.get(name, 0.0)))))
+               for name in NUMBER_EXPERTS]
+    total = 1.0
+    for weight in weights:
+        total += weight
+    mixed = []
+    for j in range(count):
+        value = 1.0 / count
+        for weight, prediction in zip(weights, predictions):
+            value += weight * prediction[j]
+        mixed.append(value / total)
+    return mixed
+
+
+def _score_round(state, observations, remaining, round_index, prev_player, prev_cpu, actual):
+    """Charge every expert, and the mixture itself, for one revealed card."""
+    count = len(remaining)
+    if count < 2:
+        return
+    predictions = _expert_predictions(observations, remaining, round_index, prev_player, prev_cpu)
+    index = remaining.index(actual)
+    gain = math.log(_mix_predictions(state["scores"], predictions, count)[index] * count)
+    for name, prediction in zip(NUMBER_EXPERTS, predictions):
+        state["scores"][name] = float(state["scores"].get(name, 0.0)) + math.log(prediction[index] * count)
+    state["edge"] += gain
+    state["samples"] += 1.0
+    state["edge_fast"] += EXPERT_MODEL["edge_fast_rate"] * (gain - state["edge_fast"])
+
+
+def _score_sequence(state, observations, player_sequence, cpu_sequence):
+    remaining = list(NUMBER_CARDS)
+    for index, card in enumerate(player_sequence[:5]):
+        if card not in remaining:
+            break
+        _score_round(
+            state, observations, tuple(remaining), index,
+            player_sequence[index - 1] if index else 0,
+            cpu_sequence[index - 1] if index and len(cpu_sequence) >= index else 0,
+            card,
+        )
+        remaining.remove(card)
+
+
+def _number_predictor(observations, player_history=(), cpu_history=()):
+    """Return (predict, trust) for the game in progress.
+
+    Trust is the share of the decision handed to exploitation.  It is earned
+    slowly from the measured edge of the mixture over a uniform guess and is
+    lost quickly: the cards already revealed this game are scored first.
+    """
+    if not observations:
+        return (lambda remaining, round_index, prev_player, prev_cpu:
+                {card: 1.0 / len(remaining) for card in remaining}), 0.0
+    stored = observations.get("number_model") or {}
+    state = {
+        "scores": {name: float(stored.get("scores", {}).get(name, 0.0)) for name in NUMBER_EXPERTS},
+        "edge": float(stored.get("edge", 0.0)),
+        "samples": float(stored.get("samples", 0.0)),
+        "edge_fast": float(stored.get("edge_fast", 0.0)),
+    }
+    _score_sequence(state, observations, tuple(player_history), tuple(cpu_history))
+    trust = 0.0
+    if state["samples"] > 0:
+        level = min(state["edge"] / state["samples"], state["edge_fast"])
+        trust = (float(_profile("expert")["exploit_cap"])
+                 * max(0.0, min(1.0, level / EXPERT_MODEL["trust_full_edge"]))
+                 * min(1.0, state["samples"] / EXPERT_MODEL["trust_min_samples"]))
+    cache: dict[tuple, dict[int, float]] = {}
+
+    def predict(remaining, round_index, prev_player, prev_cpu):
+        key = (remaining, round_index, prev_player, prev_cpu)
+        if key not in cache:
+            predictions = _expert_predictions(observations, remaining, round_index, prev_player, prev_cpu)
+            cache[key] = dict(zip(remaining, _mix_predictions(state["scores"], predictions, len(remaining))))
+        return cache[key]
+
+    return predict, trust
+
+
+@lru_cache(maxsize=None)
+def _matching_value(cpu: tuple[int, ...], player: tuple[int, ...], score_diff: int) -> float:
+    """Value when the remaining cards pair up uniformly: the basic-mode equilibrium."""
+    total = 0.0
+    count = 0
+    for order in permutations(player):
+        diff = score_diff
+        for cpu_card, player_card in zip(cpu, order):
+            diff += round_payoff(cpu_card, player_card)
+        total += _terminal_utility(diff)
+        count += 1
+    return total / count
+
+
+def _without(cards: tuple[int, ...], card: int) -> tuple[int, ...]:
+    return tuple(value for value in cards if value != card)
+
+
+def expert_number_distribution(
+    cpu_remaining: Sequence[int],
+    player_remaining: Sequence[int],
+    score_diff: int = 0,
+    round_index: int = 0,
+    observations: Mapping[str, Any] | None = None,
+    *,
+    cpu_history: Sequence[int] = (),
+    player_history: Sequence[int] = (),
+    advanced_context: Mapping[str, Any] | None = None,
+    planning_seed: int = 0,
+) -> dict[int, float]:
+    """Mixed number-card policy: equilibrium play, tilted by earned trust.
+
+    Each cell of the card-versus-card matrix blends the equilibrium value of the
+    resulting position with the value of exploiting the predicted habits, so a
+    confident model shifts the mix toward the counter while an unproven or
+    recently wrong model leaves the unexploitable mix untouched.
+    """
+    cpu_cards = tuple(sorted(set(cpu_remaining)))
+    player_cards = tuple(sorted(set(player_remaining)))
+    if not cpu_cards or len(cpu_cards) != len(player_cards):
+        raise ValueError("Both sides must have the same non-zero number of cards")
+    if advanced_context is not None:
+        cpu_history = advanced_context["cpu_board"]
+        player_history = advanced_context["player_board"]
+    predict, trust = _number_predictor(observations, player_history, cpu_history)
+    if advanced_context is not None:
+        return _advanced_number_distribution(
+            cpu_cards, player_cards, round_index, observations, advanced_context,
+            predict, trust, planning_seed,
+        )
+    if len(cpu_cards) == 1 or trust <= 0:
+        # Uniform play is the exact basic-mode equilibrium.
+        return {card: 1.0 / len(cpu_cards) for card in cpu_cards}
+
+    @lru_cache(maxsize=None)
+    def exploit(cpu, player, diff, prev_player, prev_cpu):
+        if not cpu:
+            return _terminal_utility(diff)
+        prediction = predict(player, round_index + len(cpu_cards) - len(cpu), prev_player, prev_cpu)
+        best = -math.inf
+        for cpu_card in cpu:
+            total = 0.0
+            for player_card in player:
+                total += prediction[player_card] * exploit(
+                    _without(cpu, cpu_card), _without(player, player_card),
+                    diff + round_payoff(cpu_card, player_card), player_card, cpu_card,
+                )
+            best = max(best, total)
+        return best
+
+    prediction = predict(
+        player_cards, round_index,
+        player_history[-1] if len(player_history) else 0,
+        cpu_history[-1] if len(cpu_history) else 0,
+    )
+    matrix = []
+    for cpu_card in cpu_cards:
+        next_cpu = _without(cpu_cards, cpu_card)
+        children = [(_without(player_cards, player_card),
+                     score_diff + round_payoff(cpu_card, player_card), player_card)
+                    for player_card in player_cards]
+        expected = 0.0
+        for next_player, diff, player_card in children:
+            expected += prediction[player_card] * exploit(next_cpu, next_player, diff, player_card, cpu_card)
+        matrix.append([(1.0 - trust) * _matching_value(next_cpu, next_player, diff) + trust * expected
+                       for next_player, diff, _ in children])
+    return {card: p for card, p in zip(cpu_cards, _solve_matrix(matrix)) if p > 0}
+
+
+def _advanced_number_distribution(cpu_cards, player_cards, round_index, observations,
+                                  context, predict, trust, planning_seed):
+    """Closed-loop search through the function phase.
+
+    With few cards left the whole remaining tree is solved as nested matrix
+    games.  Earlier, each first-card pairing is valued by seeded random
+    completions of both hands, so no player order is privileged.
     """
     cpu_prefix = tuple(context["cpu_board"])
     player_prefix = tuple(context["player_board"])
@@ -615,51 +972,109 @@ def _score_advanced_numbers(cpu_cards, player_cards, round_index, observations, 
             or sorted(player_prefix + player_cards) != list(NUMBER_CARDS)):
         raise ValueError("Advanced search needs the revealed board prefixes and legal remaining cards")
     profile = _profile("expert")
-    model = _function_model(context["cpu_cards"], context["player_cards"], observations)
-    scenarios = []
-    for sequence in permutations(player_cards):
-        remaining = player_cards
-        probability = 1.0
-        for index, card in enumerate(sequence):
-            probability *= predict_number_distribution(
-                remaining, round_index + index, "expert", observations
-            )[card]
-            remaining = tuple(value for value in remaining if value != card)
-        scenarios.append((sequence, probability))
+    exact_cards = int(profile["planning_exact_cards"])
     samples = int(profile["planning_samples"])
-    sampled: dict[tuple[int, ...], float] = {}
-    for sample in range(samples):
-        quantile = (sample + 0.5) / samples
-        cumulative = 0.0
-        selected = scenarios[-1][0]
-        for sequence, probability in scenarios:
-            cumulative += probability
-            if quantile < cumulative:
-                selected = sequence
-                break
-        sampled[selected] = sampled.get(selected, 0.0) + 1.0 / samples
-    scores = {}
-    for first in cpu_cards:
-        tails = list(permutations(card for card in cpu_cards if card != first))
-        width = min(int(profile["planning_width"]), len(tails))
-        candidates = [tails[int((i + 0.5) * len(tails) / width)] for i in range(width)]
-        scores[first] = max(sum(
-            probability * _evaluate_functions(
-                cpu_prefix + (first,) + tail, player_prefix + sequence,
-                context["cpu_cards"], context.get("cpu_major_score", 0), model,
-                int(profile["planning_iterations"]),
-            )[1] for sequence, probability in sampled.items()
-        ) for tail in candidates)
-    return scores
+    function_cards = context["cpu_cards"]
+    model = _function_model(function_cards, context["player_cards"], observations)
+    match = _match_context(function_cards, context.get("cpu_major_score", 0),
+                           context.get("player_major_score", 0), context.get("minor_lead", 0))
+    # Numbers are countered as hard as the function phase: a player who has
+    # shown no tactical play is assumed to keep drawing from the prediction.
+    share = 1.0 - model[3] * (1.0 - trust)
+    leaves: dict[tuple, float] = {}
+    random_state = [planning_seed % (PLANNING_MODULUS - 1) + 1]
+
+    def leaf(cpu_board, player_board):
+        key = (cpu_board, player_board)
+        if key not in leaves:
+            leaves[key] = _evaluate_functions(cpu_board, player_board, function_cards,
+                                              match, model, prune=False)[1]
+        return leaves[key]
+
+    def shuffled(cards):
+        cards = list(cards)
+        for i in range(len(cards) - 1, 0, -1):
+            random_state[0] = random_state[0] * PLANNING_MULTIPLIER % PLANNING_MODULUS
+            j = random_state[0] % (i + 1)
+            cards[i], cards[j] = cards[j], cards[i]
+        return tuple(cards)
+
+    def rollout(cpu_board, player_board, cpu_rest, player_rest):
+        total = 0.0
+        for _ in range(samples):
+            total += leaf(cpu_board + shuffled(cpu_rest), player_board + shuffled(player_rest))
+        return total / samples
+
+    def solve(cpu_board, player_board, cpu_rest, player_rest):
+        if len(cpu_rest) == 1:
+            return [1.0], leaf(cpu_board + cpu_rest, player_board + player_rest)
+        prediction = predict(player_rest, len(cpu_board),
+                             player_board[-1] if player_board else 0,
+                             cpu_board[-1] if cpu_board else 0)
+        exact = len(cpu_rest) <= exact_cards
+        matrix = []
+        for cpu_card in cpu_rest:
+            values = []
+            for player_card in player_rest:
+                child = (cpu_board + (cpu_card,), player_board + (player_card,),
+                         _without(cpu_rest, cpu_card), _without(player_rest, player_card))
+                values.append(solve(*child)[1] if exact else rollout(*child))
+            expected = 0.0
+            for player_card, value in zip(player_rest, values):
+                expected += prediction[player_card] * value
+            matrix.append([(1.0 - share) * value + share * expected for value in values])
+        probabilities = _solve_matrix(matrix, prune=False)
+        value = math.inf
+        for column in range(len(player_rest)):
+            total = 0.0
+            for p, row in zip(probabilities, matrix):
+                total += p * row[column]
+            value = min(value, total)
+        return probabilities, value
+
+    probabilities = solve(cpu_prefix, player_prefix, cpu_cards, player_cards)[0]
+    return {card: p for card, p in zip(cpu_cards, probabilities) if p > 0}
 
 
-def record_number_sequence(observations: dict[str, Any], sequence: Sequence[int]) -> None:
+def record_number_sequence(
+    observations: dict[str, Any],
+    sequence: Sequence[int],
+    cpu_sequence: Sequence[int] = (),
+) -> None:
+    """Record one completed five-card order (and the CPU cards it faced)."""
+    sequence = list(sequence[:5])
+    cpu_sequence = list(cpu_sequence[:5])
+    model = observations.setdefault("number_model", _empty_number_model())
+    decay = EXPERT_MODEL["score_decay"]
+    for name in NUMBER_EXPERTS:
+        model["scores"][name] = float(model["scores"].get(name, 0.0)) * decay
+    model["edge"] *= decay
+    model["samples"] *= decay
+    # Score with the tables as they stood before this game, then learn from it.
+    _score_sequence(model, observations, sequence, cpu_sequence)
+
     counts = observations.setdefault("number_counts", _empty_number_counts())
-    for row in counts:
-        for card in NUMBER_CARDS:
-            row[str(card)] = float(row.get(str(card), 0.0)) * OBSERVATION_DECAY
-    for index, card in enumerate(sequence[:5]):
-        counts[index][str(card)] = float(counts[index].get(str(card), 0.0)) + 1.0
+    tables = [(counts, OBSERVATION_DECAY), (model["position_fast"], EXPERT_MODEL["fast_decay"])]
+    tables += [(list(model[name].values()), OBSERVATION_DECAY)
+               for name in ("after_own", "after_cpu", "reaction")]
+    for rows, rate in tables:
+        for row in rows:
+            for key in row:
+                row[key] = float(row[key]) * rate
+    remaining = list(NUMBER_CARDS)
+    for index, card in enumerate(sequence):
+        counts[index][str(card)] += 1.0
+        model["position_fast"][index][str(card)] += 1.0
+        if index and card in remaining:
+            previous = sequence[index - 1]
+            model["after_own"][str(previous)][str(card)] += 1.0
+            if len(cpu_sequence) >= index:
+                cpu_previous = cpu_sequence[index - 1]
+                model["after_cpu"][str(cpu_previous)][str(card)] += 1.0
+                outcome = REACTION_OUTCOMES[round_payoff(cpu_previous, previous) + 1]
+                model["reaction"][outcome][_rank_class(card, sorted(remaining))] += 1.0
+        if card in remaining:
+            remaining.remove(card)
     observations["completed_sequences"] = int(observations.get("completed_sequences", 0)) + 1
 
 
@@ -718,6 +1133,10 @@ def policy_manifest() -> dict[str, Any]:
         "functionCards": list(FUNCTION_CARDS),
         "functionReserveValue": FUNCTION_RESERVE_VALUE,
         "difficultyProfiles": DIFFICULTY_PROFILES,
+        "expertModel": EXPERT_MODEL,
+        "numberExperts": list(NUMBER_EXPERTS),
+        "planningModulus": PLANNING_MODULUS,
+        "planningMultiplier": PLANNING_MULTIPLIER,
     }
 
 
@@ -734,106 +1153,176 @@ def export_policy(output_directory: str | Path) -> Path:
     return output
 
 
-def simulate_basic_balance(
-    games: int, difficulty: str, seed: int = 12345
-) -> dict[str, float | int]:
-    rng = random.Random(seed)
-    cpu_wins = player_wins = draws = 0
-    for _ in range(games):
-        cpu_remaining = list(NUMBER_CARDS)
-        player_sequence = list(NUMBER_CARDS)
-        rng.shuffle(player_sequence)
-        player_remaining = list(NUMBER_CARDS)
-        score_diff = 0
-        for round_index, player_card in enumerate(player_sequence):
-            cpu_card = choose_number_card(
-                cpu_remaining,
-                player_remaining,
-                score_diff,
-                round_index,
-                difficulty,
-                rng=rng,
-            )
-            score_diff += round_payoff(cpu_card, player_card)
-            cpu_remaining.remove(cpu_card)
-            player_remaining.remove(player_card)
-        if score_diff > 0:
-            cpu_wins += 1
-        elif score_diff < 0:
-            player_wins += 1
-        else:
-            draws += 1
+# Scripted players for the headless benchmarks: (number habit, function habit).
+# Several distinct habits keep the strategy from being tuned to one pattern.
+OPPONENTS: dict[str, tuple[str, str]] = {
+    "random": ("random", "random"),          # uniform everywhere
+    "habit": ("habit", "habit"),             # one fixed order, fixed function plan
+    "fixedNumbers": ("habit", "random"),     # predictable numbers only
+    "switching": ("switching", "random"),    # keeps a habit, then replaces it
+    "cycle": ("cycle", "habit"),             # rotates through three orders
+    "noisy": ("noisy", "random"),            # a habit broken 30% of the time
+    "reactive": ("reactive", "tactical"),    # counters the previous CPU game
+    "exploiter": ("exploiter", "exploiter"), # knows the algorithm and its memory
+}
+SWITCH_EVERY = 12
+NOISE_RATE = 0.3
+
+
+class _Opponent:
+    """One scripted player; it never sees the CPU choice of the current round."""
+
+    def __init__(self, kind: str, rng: random.Random, sequence: Sequence[int]):
+        if kind not in OPPONENTS:
+            raise ValueError(f"Unknown opponent: {kind}")
+        if sorted(sequence) != list(NUMBER_CARDS):
+            raise ValueError("player_sequence must be a permutation of 1..5")
+        self.numbers, self.functions = OPPONENTS[kind]
+        self.rng = rng
+        self.base = list(sequence)
+        self.plan = list(sequence)
+        self.games = 0
+        self.last_cpu: list[int] | None = None
+
+    def start(self) -> None:
+        """Fix the order this player intends to use for the coming five cards."""
+        if self.numbers == "switching" and self.games and self.games % SWITCH_EVERY == 0:
+            self.plan = self.rng.sample(self.base, 5)
+        elif self.numbers == "cycle":
+            orders = (self.base, self.base[::-1], self.base[2:] + self.base[:2])
+            self.plan = list(orders[self.games % len(orders)])
+        elif self.numbers == "reactive":
+            remaining = list(NUMBER_CARDS)
+            self.plan = []
+            for index in range(5):
+                beats = [card for card in remaining
+                         if self.last_cpu and round_payoff(self.last_cpu[index], card) < 0]
+                card = min(beats) if beats else self.rng.choice(remaining)
+                self.plan.append(card)
+                remaining.remove(card)
+        self.games += 1
+
+    def number(self, cpu_remaining, player_remaining, score_diff, round_index, cpu_policy=None) -> int:
+        if self.numbers == "exploiter" and cpu_policy is not None:
+            policy = cpu_policy()
+            cpu = tuple(sorted(cpu_remaining))
+            player = tuple(sorted(player_remaining))
+            # One-step best response; later rounds are valued at equilibrium.
+            values = {
+                card: sum(-p * _matching_value(
+                    _without(cpu, cpu_card), _without(player, card),
+                    score_diff + round_payoff(cpu_card, card),
+                ) for cpu_card, p in policy.items())
+                for card in player
+            }
+            best = max(values.values())
+            return self.rng.choice([card for card in player if values[card] >= best - 1e-9])
+        if self.numbers in {"random", "exploiter"}:
+            return self.rng.choice(player_remaining)
+        if self.numbers == "noisy" and self.rng.random() < NOISE_RATE:
+            return self.rng.choice(player_remaining)
+        card = self.plan[round_index]
+        return card if card in player_remaining else self.rng.choice(player_remaining)
+
+    def function(self, cpu_board, player_board, cpu_cards, player_cards, match, cpu_policy=None):
+        if self.functions == "random":
+            return self.rng.choice(player_cards), self.rng.randrange(1, 6)
+        if self.functions == "habit":
+            return player_cards[0], (match[2] - 1) % 4 + 1
+        actions = _function_actions(cpu_cards)
+        replies = _function_actions(player_cards)
+        policy = cpu_policy() if self.functions == "exploiter" and cpu_policy is not None else None
+        weights = [policy.get(action, 0.0) if policy is not None
+                   else 1.0 / (len(cpu_cards) * (1 if action[0] == "JK" else 5))
+                   for action in actions]
+        diffs = _function_diffs(tuple(cpu_board), tuple(player_board), actions, replies)
+        utilities = _function_utilities(diffs, actions, (), match)
+        values = [sum(weight * row[j] for weight, row in zip(weights, utilities))
+                  for j in range(len(replies))]
+        best = min(values)
+        return self.rng.choice([reply for reply, value in zip(replies, values) if value <= best + 1e-9])
+
+
+def _summary(games: int, cpu_wins: int, player_wins: int, draws: int) -> dict[str, float | int]:
     return {
         "games": games,
         "cpuWins": cpu_wins,
         "playerWins": player_wins,
         "draws": draws,
         "cpuWinRate": cpu_wins / games if games else 0.0,
+        # Draws count half: the zero-sum score whose fair value is 0.5.
+        "cpuScoreRate": (cpu_wins + draws / 2) / games if games else 0.0,
     }
 
 
-def simulate_habit_balance(
+def _play_numbers(player: _Opponent, difficulty: str, observations, rng: random.Random,
+                  advanced_context: Mapping[str, Any] | None = None):
+    """Play five hidden-simultaneous number rounds; return both revealed orders."""
+    cpu_remaining = list(NUMBER_CARDS)
+    player_remaining = list(NUMBER_CARDS)
+    cpu_board: list[int] = []
+    player_board: list[int] = []
+    score_diff = 0
+    player.start()
+    for round_index in range(5):
+        context = None
+        if advanced_context is not None:
+            context = {**advanced_context, "cpu_board": cpu_board, "player_board": player_board}
+        policy = None
+        if difficulty == "expert" and context is None:
+            policy = lambda: expert_number_distribution(  # noqa: E731
+                cpu_remaining, player_remaining, score_diff, round_index, observations,
+                cpu_history=cpu_board, player_history=player_board,
+            )
+        player_card = player.number(cpu_remaining, player_remaining, score_diff, round_index, policy)
+        cpu_card = choose_number_card(
+            cpu_remaining, player_remaining, score_diff, round_index, difficulty,
+            observations, rng, cpu_history=cpu_board, player_history=player_board,
+            advanced_context=context,
+        )
+        cpu_board.append(cpu_card)
+        player_board.append(player_card)
+        score_diff += round_payoff(cpu_card, player_card)
+        cpu_remaining.remove(cpu_card)
+        player_remaining.remove(player_card)
+    player.last_cpu = list(cpu_board)
+    return cpu_board, player_board
+
+
+def simulate_basic(
     games: int,
     difficulty: str,
     seed: int = 12345,
+    opponent: str = "random",
     player_sequence: Sequence[int] = NUMBER_CARDS,
 ) -> dict[str, float | int]:
-    """Simulate repeated matches against a player with a positional habit."""
-
-    if sorted(player_sequence) != list(NUMBER_CARDS):
-        raise ValueError("player_sequence must be a permutation of 1..5")
+    """Repeated basic games; the CPU keeps learning across the whole series."""
     rng = random.Random(seed)
+    player = _Opponent(opponent, rng, player_sequence)
     observations = empty_observations()
     cpu_wins = player_wins = draws = 0
     for _ in range(games):
-        cpu_remaining = list(NUMBER_CARDS)
-        player_remaining = list(NUMBER_CARDS)
-        score_diff = 0
-        for round_index, player_card in enumerate(player_sequence):
-            cpu_card = choose_number_card(
-                cpu_remaining,
-                player_remaining,
-                score_diff,
-                round_index,
-                difficulty,
-                observations,
-                rng,
-            )
-            score_diff += round_payoff(cpu_card, player_card)
-            cpu_remaining.remove(cpu_card)
-            player_remaining.remove(player_card)
-        record_number_sequence(observations, player_sequence)
-        if score_diff > 0:
-            cpu_wins += 1
-        elif score_diff < 0:
-            player_wins += 1
-        else:
-            draws += 1
-    return {
-        "games": games,
-        "cpuWins": cpu_wins,
-        "playerWins": player_wins,
-        "draws": draws,
-        "cpuWinRate": cpu_wins / games if games else 0.0,
-    }
+        cpu_board, player_board = _play_numbers(player, difficulty, observations, rng)
+        record_number_sequence(observations, player_board, cpu_board)
+        diff = board_score_diff(cpu_board, player_board)
+        cpu_wins += diff > 0
+        player_wins += diff < 0
+        draws += diff == 0
+    return _summary(games, cpu_wins, player_wins, draws)
 
 
-def simulate_advanced_balance(
+def simulate_advanced(
     games: int,
     difficulty: str,
     seed: int = 12345,
-    habitual: bool = False,
+    opponent: str = "random",
     player_sequence: Sequence[int] = NUMBER_CARDS,
-    fixed_numbers: bool = False,
 ) -> dict[str, float | int]:
-    """Simulate advanced matches without involving the browser UI."""
-
-    if sorted(player_sequence) != list(NUMBER_CARDS):
-        raise ValueError("player_sequence must be a permutation of 1..5")
+    """Repeated advanced matches without involving the browser UI."""
     rng = random.Random(seed)
+    player = _Opponent(opponent, rng, player_sequence)
     observations = empty_observations()
     cpu_match_wins = player_match_wins = draws = 0
-    function_positions = (1, 2, 3, 4)
 
     for _ in range(games):
         cpu_functions = list(FUNCTION_CARDS)
@@ -842,82 +1331,44 @@ def simulate_advanced_balance(
         major_round = 1
 
         while True:
-            round_sequence = list(player_sequence)
-            if not habitual and not fixed_numbers:
-                rng.shuffle(round_sequence)
-            cpu_remaining = list(NUMBER_CARDS)
-            player_remaining = list(NUMBER_CARDS)
-            cpu_board: list[int] = []
-            player_board: list[int] = []
-            score_diff = 0
-            for round_index, player_card in enumerate(round_sequence):
-                cpu_card = choose_number_card(
-                    cpu_remaining,
-                    player_remaining,
-                    score_diff,
-                    round_index,
-                    difficulty,
-                    observations,
-                    rng,
-                    advanced_context={
-                        "cpu_board": cpu_board, "player_board": player_board,
-                        "cpu_cards": cpu_functions, "player_cards": player_functions,
-                        "cpu_major_score": cpu_major,
-                    },
+            scores = {"cpu_major_score": cpu_major, "player_major_score": player_major,
+                      "minor_lead": cpu_minor - player_minor}
+            cpu_board, player_board = _play_numbers(player, difficulty, observations, rng, {
+                "cpu_cards": cpu_functions, "player_cards": player_functions, **scores,
+            })
+            match = _match_context(cpu_functions, cpu_major, player_major, cpu_minor - player_minor)
+            policy = None
+            if difficulty == "expert":
+                policy = lambda: expert_function_distribution(  # noqa: E731
+                    cpu_board, player_board, cpu_functions, player_functions, cpu_major,
+                    observations, player_major_score=player_major,
+                    minor_lead=cpu_minor - player_minor,
                 )
-                cpu_board.append(cpu_card)
-                player_board.append(player_card)
-                score_diff += round_payoff(cpu_card, player_card)
-                cpu_remaining.remove(cpu_card)
-                player_remaining.remove(player_card)
-
-            player_function = (
-                player_functions[0] if habitual else rng.choice(player_functions)
-            )
-            player_position = (
-                function_positions[(major_round - 1) % len(function_positions)]
-                if habitual
-                else rng.randrange(1, 6)
+            player_action = player.function(
+                cpu_board, player_board, cpu_functions, player_functions, match, policy,
             )
             cpu_action = choose_function_action(
-                cpu_board,
-                player_board,
-                cpu_functions,
-                player_functions,
-                cpu_major,
-                difficulty,
-                observations,
-                rng,
+                cpu_board, player_board, cpu_functions, player_functions, cpu_major,
+                difficulty, observations, rng,
+                player_major_score=player_major, minor_lead=cpu_minor - player_minor,
             )
             resolved_cpu, resolved_player = resolve_function_actions(
-                cpu_board,
-                player_board,
-                cpu_action,
-                (player_function, player_position),
+                cpu_board, player_board, cpu_action, player_action,
             )
-            diff = board_score_diff(resolved_cpu, resolved_player)
-            cpu_round_wins = sum(
-                round_payoff(cpu, player) > 0
-                for cpu, player in zip(resolved_cpu, resolved_player)
-            )
-            player_round_wins = sum(
-                round_payoff(cpu, player) < 0
-                for cpu, player in zip(resolved_cpu, resolved_player)
-            )
-            cpu_minor += cpu_round_wins
-            player_minor += player_round_wins
-            if diff > 0:
-                cpu_major += 1
-            elif diff < 0:
-                player_major += 1
+            payoffs = [round_payoff(cpu, card) for cpu, card in zip(resolved_cpu, resolved_player)]
+            cpu_minor += sum(value > 0 for value in payoffs)
+            player_minor += sum(value < 0 for value in payoffs)
+            diff = sum(payoffs)
+            cpu_major += diff > 0
+            player_major += diff < 0
 
-            record_number_sequence(observations, round_sequence)
-            record_function_action(observations, player_function, player_position, context={
+            record_number_sequence(observations, player_board, cpu_board)
+            record_function_action(observations, *player_action, context={
                 "cpu_board": cpu_board, "player_board": player_board,
                 "cpu_cards": cpu_functions, "player_cards": player_functions,
             })
             cpu_functions.remove(cpu_action[0])
-            player_functions.remove(player_function)
+            player_functions.remove(player_action[0])
 
             done_by_score = cpu_major >= 2 or player_major >= 2
             tie_after_three = major_round >= 3 and cpu_major == player_major
@@ -934,13 +1385,33 @@ def simulate_advanced_balance(
         else:
             draws += 1
 
-    return {
-        "games": games,
-        "cpuWins": cpu_match_wins,
-        "playerWins": player_match_wins,
-        "draws": draws,
-        "cpuWinRate": cpu_match_wins / games if games else 0.0,
-    }
+    return _summary(games, cpu_match_wins, player_match_wins, draws)
+
+
+def simulate_basic_balance(games: int, difficulty: str, seed: int = 12345) -> dict[str, float | int]:
+    return simulate_basic(games, difficulty, seed, "random")
+
+
+def simulate_habit_balance(
+    games: int,
+    difficulty: str,
+    seed: int = 12345,
+    player_sequence: Sequence[int] = NUMBER_CARDS,
+) -> dict[str, float | int]:
+    """Simulate repeated matches against a player with a positional habit."""
+    return simulate_basic(games, difficulty, seed, "habit", player_sequence)
+
+
+def simulate_advanced_balance(
+    games: int,
+    difficulty: str,
+    seed: int = 12345,
+    habitual: bool = False,
+    player_sequence: Sequence[int] = NUMBER_CARDS,
+    fixed_numbers: bool = False,
+) -> dict[str, float | int]:
+    opponent = "habit" if habitual else "fixedNumbers" if fixed_numbers else "random"
+    return simulate_advanced(games, difficulty, seed, opponent, player_sequence)
 
 
 def simulate_advanced_habit_balance(
@@ -949,17 +1420,21 @@ def simulate_advanced_habit_balance(
     seed: int = 12345,
     player_sequence: Sequence[int] = NUMBER_CARDS,
 ) -> dict[str, float | int]:
-    return simulate_advanced_balance(
-        games,
-        difficulty,
-        seed,
-        habitual=True,
-        player_sequence=player_sequence,
-    )
+    return simulate_advanced(games, difficulty, seed, "habit", player_sequence)
+
+
+BASIC_OPPONENTS = ("random", "habit", "switching", "cycle", "noisy", "reactive", "exploiter")
+SIMULATIONS = {"basic": simulate_basic, "advanced": simulate_advanced}
+
+
+def _scenario_opponents(mode: str, difficulty: str) -> list[str]:
+    names = list(BASIC_OPPONENTS if mode == "basic" else OPPONENTS)
+    # Only the expert publishes a mixed policy that an exploiter can read.
+    return [name for name in names if name != "exploiter" or difficulty == "expert"]
 
 
 def simulate_benchmark_suite(games: int, seed: int = 12345) -> dict[str, Any]:
-    """Run every mode/difficulty benchmark and return a JSON-ready report."""
+    """Run every mode/difficulty/opponent benchmark and return a JSON-ready report."""
 
     report: dict[str, Any] = {
         "gamesPerScenario": games,
@@ -968,14 +1443,9 @@ def simulate_benchmark_suite(games: int, seed: int = 12345) -> dict[str, Any]:
     }
     for difficulty in DIFFICULTY_PROFILES:
         report["scenarios"][difficulty] = {
-            "basicRandom": simulate_basic_balance(games, difficulty, seed),
-            "basicHabit": simulate_habit_balance(games, difficulty, seed),
-            "advancedRandom": simulate_advanced_balance(
-                games, difficulty, seed, habitual=False
-            ),
-            "advancedHabit": simulate_advanced_balance(
-                games, difficulty, seed, habitual=True
-            ),
+            f"{mode}{name[0].upper()}{name[1:]}": simulate(games, difficulty, seed, name)
+            for mode, simulate in SIMULATIONS.items()
+            for name in _scenario_opponents(mode, difficulty)
         }
     return report
 
@@ -986,13 +1456,8 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--simulate", type=int, metavar="GAMES", help="run headless balance simulation")
     parser.add_argument(
         "--benchmark",
-        choices=(
-            "basic-random",
-            "basic-habit",
-            "advanced-random",
-            "advanced-habit",
-            "suite",
-        ),
+        choices=("suite", *(f"{mode}-{name}" for mode in SIMULATIONS for name in OPPONENTS
+                            if mode == "advanced" or name in BASIC_OPPONENTS)),
         default="suite",
         help="simulation scenario (default: suite)",
     )
@@ -1012,22 +1477,11 @@ def main(argv: Iterable[str] | None = None) -> int:
     if args.export:
         print(export_policy(args.export))
     if args.simulate is not None:
-        benchmarks = {
-            "basic-random": lambda: simulate_basic_balance(
-                args.simulate, args.difficulty, args.seed
-            ),
-            "basic-habit": lambda: simulate_habit_balance(
-                args.simulate, args.difficulty, args.seed
-            ),
-            "advanced-random": lambda: simulate_advanced_balance(
-                args.simulate, args.difficulty, args.seed, habitual=False
-            ),
-            "advanced-habit": lambda: simulate_advanced_balance(
-                args.simulate, args.difficulty, args.seed, habitual=True
-            ),
-            "suite": lambda: simulate_benchmark_suite(args.simulate, args.seed),
-        }
-        result = benchmarks[args.benchmark]()
+        if args.benchmark == "suite":
+            result = simulate_benchmark_suite(args.simulate, args.seed)
+        else:
+            mode, opponent = args.benchmark.split("-", 1)
+            result = SIMULATIONS[mode](args.simulate, args.difficulty, args.seed, opponent)
         serialized = json.dumps(result, ensure_ascii=False, indent=2)
         print(serialized)
         if args.report:

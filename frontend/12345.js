@@ -274,6 +274,8 @@ const prepareComputerNumberCard = () => {
         cpuCards: state.advanced.cpuCards,
         playerCards: state.advanced.playerCards,
         cpuMajorScore: state.advanced.majorScore.cpu,
+        playerMajorScore: state.advanced.majorScore.player,
+        minorLead: state.advanced.minorScore.cpu - state.advanced.minorScore.player,
         difficulty: state.difficulty,
         mode: state.mode,
       })
@@ -295,6 +297,8 @@ const prepareComputerFunctionAction = () => {
         cpuCards: state.advanced.cpuCards,
         playerCards: state.advanced.playerCards,
         cpuMajorScore: state.advanced.majorScore.cpu,
+        playerMajorScore: state.advanced.majorScore.player,
+        minorLead: state.advanced.minorScore.cpu - state.advanced.minorScore.player,
         difficulty: state.difficulty,
         mode: MODE.ADVANCED,
       })
@@ -1228,7 +1232,7 @@ const settleAdvancedMajorRound = () => {
   else state.advanced.majorScore.draw += 1;
 
   if (strategyAvailable()) {
-    window.ComputerStrategy.recordNumberSequence(MODE.ADVANCED, state.playerHistory);
+    window.ComputerStrategy.recordNumberSequence(MODE.ADVANCED, state.playerHistory, state.cpuHistory);
     window.ComputerStrategy.recordFunctionAction(MODE.ADVANCED, playerCard, playerPos, {
       cpuBoard: state.cpuHistory,
       playerBoard: state.playerHistory,
@@ -1290,7 +1294,7 @@ const finalizeBasicGame = () => {
   const { playerWins, cpuWins, draws } = countBoardResult(state.cpuHistory, state.playerHistory);
 
   if (strategyAvailable()) {
-    window.ComputerStrategy.recordNumberSequence(MODE.BASIC, state.playerHistory);
+    window.ComputerStrategy.recordNumberSequence(MODE.BASIC, state.playerHistory, state.cpuHistory);
     updateObservationStatus();
   }
 

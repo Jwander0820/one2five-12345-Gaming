@@ -1,0 +1,45 @@
+{
+  "basicEnumeration": {
+    "pairs": 14400,
+    "win": 5280,
+    "draw": 3840,
+    "loss": 5280,
+    "bestAdaptiveWinRateVsUniform": "11/30",
+    "worstAdaptiveWinRateVsUniform": "11/30"
+  },
+  "roleSymmetry": {
+    "actionPairs": 400,
+    "failures": 0
+  },
+  "baitAndSwitch": {
+    "habit": [
+      1,
+      2,
+      3,
+      4,
+      5
+    ],
+    "habitGames": 100,
+    "seed": 12345,
+    "habitRepeatedWinRate": 0.0,
+    "bestBetrayal": [
+      5,
+      2,
+      3,
+      1,
+      4
+    ],
+    "bestBetrayalWinRate": 0.6027167128007864,
+    "bestBetrayalDrawRate": 0.2411415078907076,
+    "ordersWithCertainWin": 0,
+    "reportedCounterOrder": [
+      1,
+      2,
+      5,
+      3,
+      4
+    ],
+    "reportedCounterWinRate": 0.23333333333333328,
+    "equilibriumWinRate": 0.36666666666666664
+  }
+}

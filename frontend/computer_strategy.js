@@ -2,7 +2,8 @@
   "use strict";
 
   const policy = global.COMPUTER_STRATEGY_POLICY;
-  if (!policy) {
+  // A stale cached policy without the expert model must not crash the game.
+  if (!policy?.expertModel) {
     global.ComputerStrategy = { available: false };
     return;
   }
@@ -11,11 +12,30 @@
   const NUMBER_CARDS = policy.numberCards;
   const FUNCTION_CARDS = policy.functionCards;
 
+  const EXPERT = policy.expertModel;
+  const NUMBER_EXPERTS = policy.numberExperts;
+  const REACTION_OUTCOMES = ["w", "d", "l"];
+  const RANK_CLASSES = ["low", "mid", "high"];
+
+  const cardRow = () => Object.fromEntries(NUMBER_CARDS.map((card) => [String(card), 0]));
+  const cardTable = () => Object.fromEntries(NUMBER_CARDS.map((card) => [String(card), cardRow()]));
+
+  const emptyNumberModel = () => ({
+    positionFast: Array.from({ length: 5 }, cardRow),
+    afterOwn: cardTable(),
+    afterCpu: cardTable(),
+    reaction: Object.fromEntries(REACTION_OUTCOMES.map((outcome) =>
+      [outcome, Object.fromEntries(RANK_CLASSES.map((name) => [name, 0]))])),
+    scores: Object.fromEntries(NUMBER_EXPERTS.map((name) => [name, 0])),
+    edge: 0,
+    samples: 0,
+    edgeFast: 0,
+  });
+
   const emptyModeObservations = () => ({
     completedSequences: 0,
-    numberCounts: Array.from({ length: 5 }, () =>
-      Object.fromEntries(NUMBER_CARDS.map((card) => [String(card), 0])),
-    ),
+    numberCounts: Array.from({ length: 5 }, cardRow),
+    numberModel: emptyNumberModel(),
     functionCounts: {
       cards: Object.fromEntries(FUNCTION_CARDS.map((card) => [card, 0])),
       positions: Object.fromEntries([1, 2, 3, 4, 5].map((position) => [String(position), 0])),
@@ -70,6 +90,27 @@
     const advantage = Number(candidate.functionTactics?.advantage);
     if (Number.isFinite(samples) && samples >= 0 && Number.isFinite(advantage)) {
       clean.functionTactics = { samples, advantage: Math.max(-samples, Math.min(samples, advantage)) };
+    }
+    // Stores written before the expert model existed simply start it empty.
+    const model = candidate.numberModel;
+    if (model && typeof model === "object") {
+      const copyCounts = (target, source) => Object.keys(target).forEach((key) => {
+        const value = Number(source?.[key]);
+        if (Number.isFinite(value) && value >= 0) target[key] = value;
+      });
+      clean.numberModel.positionFast.forEach((row, index) => copyCounts(row, model.positionFast?.[index]));
+      for (const name of ["afterOwn", "afterCpu", "reaction"]) {
+        Object.keys(clean.numberModel[name]).forEach((key) =>
+          copyCounts(clean.numberModel[name][key], model[name]?.[key]));
+      }
+      NUMBER_EXPERTS.forEach((name) => {
+        const value = Number(model.scores?.[name]);
+        if (Number.isFinite(value)) clean.numberModel.scores[name] = value;
+      });
+      for (const name of ["edge", "samples", "edgeFast"]) {
+        const value = Number(model[name]);
+        if (Number.isFinite(value) && (name !== "samples" || value >= 0)) clean.numberModel[name] = value;
+      }
     }
     return clean;
   };
@@ -167,6 +208,7 @@
     );
   };
 
+  // Noisy-difficulty scoring: bounded lookahead against position habits.
   const scoreNumberActions = ({
     cpuRemaining,
     playerRemaining,
@@ -174,62 +216,26 @@
     roundIndex = 0,
     difficulty = "intermediate",
     mode = "basic",
-    cpuBoard = [], playerBoard = [], cpuCards: cpuFunctions, playerCards: playerFunctions,
-    cpuMajorScore = 0,
   }) => {
     const cpuCards = [...new Set(cpuRemaining)].sort();
     const playerCards = [...new Set(playerRemaining)].sort();
     if (cpuCards.length === 0 || cpuCards.length !== playerCards.length) return [];
     const profile = profileFor(difficulty);
     const depth = Math.min(profile.lookahead, cpuCards.length);
-    const observations = observationStore.modes[mode] ?? observationStore.modes.basic;
-    if (difficulty === "expert" && mode === "advanced" && cpuFunctions && playerFunctions) {
-      return scoreAdvancedNumbers(cpuCards, playerCards, roundIndex, observations, {
-        cpuBoard, playerBoard, cpuCards: cpuFunctions, playerCards: playerFunctions, cpuMajorScore,
-      });
-    }
     const prediction = predictNumberDistribution({
       playerRemaining: playerCards,
       roundIndex,
       difficulty,
-      observations,
+      observations: observationStore.modes[mode] ?? observationStore.modes.basic,
     });
     const memo = new Map();
-    const predictionMemo = new Map();
-    const useHistorySearch = difficulty === "expert"
-      && observations.numberCounts.some((row) => Object.values(row).some((value) => value > 0));
-    const expertFuture = (cpu, player, diff) => {
-      if (cpu.length === 0) return terminalUtility(diff);
-      const index = roundIndex + cpuCards.length - cpu.length;
-      const key = `${cpu.join("")}|${player.join("")}|${diff}`;
-      if (memo.has(key)) return memo.get(key);
-      const predictionKey = `${player.join("")}|${index}`;
-      if (!predictionMemo.has(predictionKey)) {
-        predictionMemo.set(predictionKey, predictNumberDistribution({
-          playerRemaining: player, roundIndex: index, difficulty, observations,
-        }));
-      }
-      const distribution = predictionMemo.get(predictionKey);
-      const value = Math.max(...cpu.map((cpuCard) => {
-        const nextCpu = cpu.filter((card) => card !== cpuCard);
-        return player.reduce((total, playerCard) => total + distribution[playerCard] * expertFuture(
-          nextCpu,
-          player.filter((card) => card !== playerCard),
-          diff + roundPayoff(cpuCard, playerCard),
-        ), 0);
-      }));
-      memo.set(key, value);
-      return value;
-    };
     return cpuCards.map((cpuCard) => {
       const nextCpu = cpuCards.filter((card) => card !== cpuCard);
       let score = 0;
       playerCards.forEach((playerCard) => {
         const nextPlayer = playerCards.filter((card) => card !== playerCard);
         const diff = scoreDiff + roundPayoff(cpuCard, playerCard);
-        score += prediction[playerCard] * (useHistorySearch
-          ? expertFuture(nextCpu, nextPlayer, diff)
-          : futureValue(nextCpu, nextPlayer, diff, depth - 1, memo));
+        score += prediction[playerCard] * futureValue(nextCpu, nextPlayer, diff, depth - 1, memo);
       });
       return { action: cpuCard, score };
     });
@@ -246,11 +252,6 @@
   const chooseFromScores = (entries, difficulty, scoreScale, rng = Math.random, phase = "number") => {
     if (entries.length === 0) return null;
     const profile = profileFor(difficulty);
-    if (difficulty === "expert") {
-      const best = Math.max(...entries.map((entry) => entry.score));
-      const tied = entries.filter((entry) => entry.score >= best - 1e-9);
-      return tied[Math.floor(rng() * tied.length)].action;
-    }
     const randomRate = phase === "function" ? profile.function_random_rate : profile.random_rate;
     const blunderRate = phase === "function" ? profile.function_blunder_rate : profile.blunder_rate;
     const noiseSigma = phase === "function" ? profile.function_noise_sigma : profile.noise_sigma;
@@ -274,8 +275,24 @@
     return best;
   };
 
-  const chooseNumberCard = (state, rng = Math.random) =>
-    chooseFromScores(scoreNumberActions(state), state.difficulty ?? "intermediate", 5, rng);
+  const draw = (distribution, rng) => {
+    const roll = rng();
+    let cumulative = 0;
+    for (const entry of distribution) {
+      cumulative += entry.probability;
+      if (roll < cumulative) return entry.action;
+    }
+    return distribution.at(-1)?.action ?? null;
+  };
+
+  const chooseNumberCard = (state, rng = Math.random) => {
+    const difficulty = state.difficulty ?? "intermediate";
+    if (difficulty === "expert") {
+      const planningSeed = Math.floor(rng() * (policy.planningModulus - 1));
+      return draw(expertNumberDistribution({ ...state, planningSeed }), rng);
+    }
+    return chooseFromScores(scoreNumberActions(state), difficulty, 5, rng);
+  };
 
   const applyJQ = (board, card, position) => {
     const index = position - 1;
@@ -386,33 +403,93 @@
     });
   };
 
-  // Fictitious play finds a mixed response to a distribution of counterplays.
-  // Dominated actions never receive probability, even during warmup.
-  const solveMatrix = (matrix, iterations, prune = true) => {
-    matrix = matrix.map((row) => row.map((value) => Math.floor(value * 1e8 + 0.5)));
-    const active = matrix.map((_, i) => i).filter((i) => !prune || !matrix.some((other, j) =>
-      i !== j && other.every((value, k) => value >= matrix[i][k] - 1e-9)
-        && other.some((value, k) => value > matrix[i][k] + 1e-9)));
-    const rows = active.map((i) => matrix[i]);
-    const rowTotals = rows.map((row) => row.reduce((sum, value) => sum + value, 0) / row.length);
-    const columnTotals = Array(rows[0].length).fill(0);
-    const counts = Array(rows.length).fill(0);
-    for (let step = 0; step < iterations; step += 1) {
-      let chosen = step % rows.length;
-      for (let i = 1; i < rows.length; i += 1) {
-        const candidate = (step + i) % rows.length;
-        if (rowTotals[candidate] > rowTotals[chosen]) chosen = candidate;
+  // Exact maximin mix of the row player for strictly positive payoffs: the
+  // column player's LP (max sum z, A z <= 1) is solved from the slack basis and
+  // the row strategy is read from the dual values. Bland's rule and explicit
+  // loops keep every pivot identical to the Python reference.
+  const simplex = (rows) => {
+    const m = rows.length;
+    const n = rows[0].length;
+    const width = n + m + 1;
+    const table = rows.map((row, i) => {
+      const line = [...row, ...Array(m).fill(0), 1];
+      line[n + i] = 1;
+      return line;
+    });
+    const objective = [...Array(n).fill(-1), ...Array(m + 1).fill(0)];
+    const basis = rows.map((_, i) => n + i);
+    for (let step = 0; step < 400; step += 1) {
+      let enter = -1;
+      for (let j = 0; j < n + m; j += 1) {
+        if (objective[j] < -1e-9) { enter = j; break; }
       }
-      counts[chosen] += 1;
-      rows[chosen].forEach((value, column) => { columnTotals[column] += value; });
-      let reply = 0;
-      columnTotals.forEach((value, column) => {
-        if (value < columnTotals[reply]) reply = column;
-      });
-      rows.forEach((row, i) => { rowTotals[i] += row[reply]; });
+      if (enter < 0) break;
+      let leave = -1;
+      let best = 0;
+      for (let i = 0; i < m; i += 1) {
+        const pivot = table[i][enter];
+        if (pivot <= 1e-9) continue;
+        const ratio = table[i][width - 1] / pivot;
+        if (leave < 0 || ratio < best - 1e-12 || (ratio <= best + 1e-12 && basis[i] < basis[leave])) {
+          leave = i;
+          best = ratio;
+        }
+      }
+      if (leave < 0) break;
+      const pivotRow = table[leave];
+      const pivot = pivotRow[enter];
+      for (let j = 0; j < width; j += 1) pivotRow[j] /= pivot;
+      for (let i = 0; i < m; i += 1) {
+        const factor = table[i][enter];
+        if (i === leave || factor === 0) continue;
+        const line = table[i];
+        for (let j = 0; j < width; j += 1) line[j] -= factor * pivotRow[j];
+      }
+      const factor = objective[enter];
+      for (let j = 0; j < width; j += 1) objective[j] -= factor * pivotRow[j];
+      basis[leave] = enter;
+    }
+    const weights = rows.map((_, i) => Math.max(0, objective[n + i]));
+    let total = 0;
+    for (const value of weights) total += value;
+    return total <= 0 ? weights.map(() => 1 / m) : weights.map((value) => value / total);
+  };
+
+  // Exact mixed strategy of a simultaneous zero-sum matrix game. Identical
+  // actions share their probability evenly; pruning drops weakly dominated ones.
+  const solveMatrix = (matrix, prune = true) => {
+    const scaled = matrix.map((row) => row.map((value) => Math.floor(value * 1e8 + 0.5)));
+    const groups = new Map();
+    scaled.forEach((row, i) => {
+      const key = row.join(",");
+      if (!groups.has(key)) groups.set(key, { row, members: [] });
+      groups.get(key).members.push(i);
+    });
+    let rows = [...groups.values()];
+    if (prune) {
+      rows = rows.filter((entry) => !rows.some((other) =>
+        other !== entry && other.row.every((value, k) => value >= entry.row[k])));
+    }
+    const columns = [];
+    const seen = new Set();
+    for (let j = 0; j < scaled[0].length; j += 1) {
+      const column = rows.map((entry) => entry.row[j]);
+      const key = column.join(",");
+      if (!seen.has(key)) {
+        seen.add(key);
+        columns.push(column);
+      }
+    }
+    let solution = [1];
+    if (rows.length > 1) {
+      let low = Infinity;
+      for (const column of columns) for (const value of column) if (value < low) low = value;
+      solution = simplex(rows.map((_, i) => columns.map((column) => (column[i] - low) / 1e8 + 1)));
     }
     const probabilities = Array(matrix.length).fill(0);
-    active.forEach((i, index) => { probabilities[i] = counts[index] / iterations; });
+    rows.forEach((entry, index) => entry.members.forEach((i) => {
+      probabilities[i] = solution[index] / entry.members.length;
+    }));
     return probabilities;
   };
 
@@ -457,47 +534,286 @@
     return { actions, replies, prediction, weight: counterWeight(observations) };
   };
 
-  const evaluateFunctions = (cpuBoard, playerBoard, cpuCards, cpuMajorScore, model, iterations) => {
+  // [match finished, CPU equity in -1..1] once a major round resolves;
+  // minorLead is the cumulative small-point lead including that round.
+  const matchAfter = (cpuMajor, playerMajor, majorRound, minorLead, major) => {
+    const cpu = cpuMajor + (major > 0 ? 1 : 0);
+    const player = playerMajor + (major < 0 ? 1 : 0);
+    const sign = Math.sign(minorLead);
+    if (cpu >= 2 || player >= 2 || (majorRound >= 3 && cpu !== player) || majorRound >= 4) {
+      return [true, Math.sign(cpu - player) || sign];
+    }
+    return [false, matchEquity(cpu, player, majorRound + 1, sign)];
+  };
+
+  // Equity before a major round, with a neutral prior for unplayed rounds.
+  const equityCache = new Map();
+  const matchEquity = (cpuMajor, playerMajor, majorRound, minorSign) => {
+    const key = `${cpuMajor}|${playerMajor}|${majorRound}|${minorSign}`;
+    if (!equityCache.has(key)) {
+      const win = EXPERT.round_win_prior;
+      const drawn = EXPERT.round_draw_prior;
+      equityCache.set(key, win * matchAfter(cpuMajor, playerMajor, majorRound, minorSign, 1)[1]
+        + drawn * matchAfter(cpuMajor, playerMajor, majorRound, minorSign, 0)[1]
+        + win * matchAfter(cpuMajor, playerMajor, majorRound, minorSign, -1)[1]);
+    }
+    return equityCache.get(key);
+  };
+
+  // One function card is spent per major round, so the hand size dates the round.
+  const matchContext = (cpuCards, cpuMajor = 0, playerMajor = 0, minorLead = 0) =>
+    [cpuMajor, playerMajor, Math.min(4, Math.max(1, 5 - cpuCards.length)), minorLead];
+
+  // Match-aware CPU utility of every (action, reply) cell: losing at the
+  // player's match point ends everything, a drawn round can already win the
+  // match, and reserve cost only applies while later rounds still exist.
+  const functionUtilities = (diffs, actions, cpuCards, match) => {
+    const [cpuMajor, playerMajor, majorRound, minorLead] = match;
+    const reserveWeight = cpuCards.length > 1 ? profileFor("expert").reserve_weight : 0;
+    const stakes = new Map();
+    return actions.map((action, i) => {
+      const reserve = reserveWeight * policy.functionReserveValue[action.card];
+      return diffs[i].map((diff) => {
+        if (!stakes.has(diff)) {
+          const [finished, equity] = matchAfter(
+            cpuMajor, playerMajor, majorRound, minorLead + diff, Math.sign(diff));
+          stakes.set(diff, [EXPERT.match_equity_scale * equity + diff, finished]);
+        }
+        const [base, finished] = stakes.get(diff);
+        return finished ? base : base - reserve;
+      });
+    });
+  };
+
+  const columnFloor = (probabilities, rows) => {
+    let value = Infinity;
+    for (let column = 0; column < rows[0].length; column += 1) {
+      let total = 0;
+      for (let i = 0; i < rows.length; i += 1) total += probabilities[i] * rows[i][column];
+      value = Math.min(value, total);
+    }
+    return value;
+  };
+
+  const evaluateFunctions = (cpuBoard, playerBoard, cpuCards, match, model, prune = true) => {
     const { actions, replies, prediction, weight } = model;
-    const profile = profileFor("expert");
     const diffs = functionDiffs(cpuBoard, playerBoard, actions, replies);
     const guaranteed = [];
-    const matrix = actions.map((action, i) => {
-      const outcomes = diffs[i].map((diff) => {
-        const major = diff > 0 ? 1 : diff < 0 ? -1 : 0;
-        const clinch = major > 0 && cpuMajorScore >= 1 ? 2 : 0;
-        const reserve = cpuCards.length > 1 && !clinch
-          ? profile.reserve_weight * policy.functionReserveValue[action.card] : 0;
-        return 12 * major + diff + clinch - reserve;
-      });
-      const expected = outcomes.reduce((sum, value, j) => sum + value * prediction[j], 0);
+    const matrix = functionUtilities(diffs, actions, cpuCards, match).map((outcomes, i) => {
+      let expected = 0;
+      outcomes.forEach((value, j) => { expected += value * prediction[j]; });
       guaranteed.push(Math.min(...diffs[i]) > 0);
       return outcomes.map((value) => weight * value + (1 - weight) * expected);
     });
     const hasForcedWin = guaranteed.some(Boolean);
     const candidates = actions.map((_, i) => i).filter((i) => !hasForcedWin || guaranteed[i]);
     const selected = candidates.map((i) => matrix[i]);
-    const probabilities = solveMatrix(selected, iterations, iterations >= 100);
-    const value = Math.min(...replies.map((_, column) => selected.reduce((sum, row, i) =>
-      sum + probabilities[i] * row[column], 0)));
+    const probabilities = solveMatrix(selected, prune);
     const distribution = candidates.map((i, index) => ({ action: actions[i], probability: probabilities[index] }))
       .filter((entry) => entry.probability > 0);
-    return { distribution, value };
+    return { distribution, value: columnFloor(probabilities, selected) };
   };
 
   const expertFunctionDistribution = ({
-    cpuBoard, playerBoard, cpuCards, playerCards, cpuMajorScore = 0, mode = "advanced",
+    cpuBoard, playerBoard, cpuCards, playerCards,
+    cpuMajorScore = 0, playerMajorScore = 0, minorLead = 0, mode = "advanced",
   }) => {
     const model = functionModel(cpuCards, playerCards, observationStore.modes[mode] ?? observationStore.modes.advanced);
     if (!model.actions.length || !model.replies.length) return [];
-    return evaluateFunctions(cpuBoard, playerBoard, cpuCards, cpuMajorScore,
-      model, profileFor("expert").solver_iterations).distribution;
+    return evaluateFunctions(cpuBoard, playerBoard, cpuCards,
+      matchContext(cpuCards, cpuMajorScore, playerMajorScore, minorLead), model).distribution;
   };
 
   const permutations = (cards) => cards.length === 0 ? [[]] : cards.flatMap((card) =>
     permutations(cards.filter((value) => value !== card)).map((tail) => [card, ...tail]));
 
-  const scoreAdvancedNumbers = (cpuCards, playerCards, roundIndex, observations, context) => {
+  const rankClass = (card, remaining) =>
+    card === remaining.at(-1) ? "high" : card === remaining[0] ? "low" : "mid";
+
+  // One distribution per NUMBER_EXPERTS entry over the sorted remaining cards.
+  const expertPredictions = (observations, remaining, roundIndex, prevPlayer, prevCpu) => {
+    const alpha = EXPERT.smoothing;
+    const model = observations.numberModel;
+    const smooth = (counts = {}) => {
+      const values = remaining.map((card) => Number(counts[String(card)] ?? 0) + alpha);
+      let total = 0;
+      for (const value of values) total += value;
+      return values.map((value) => value / total);
+    };
+    const predictions = [
+      smooth(observations.numberCounts[roundIndex]),
+      smooth(model.positionFast[roundIndex]),
+      smooth(model.afterOwn[String(prevPlayer)]),
+      smooth(model.afterCpu[String(prevCpu)]),
+    ];
+    const counts = prevPlayer && prevCpu
+      ? model.reaction[REACTION_OUTCOMES[roundPayoff(prevCpu, prevPlayer) + 1]] : {};
+    const classes = remaining.map((card) => rankClass(card, remaining));
+    let total = 0;
+    for (const name of RANK_CLASSES) {
+      if (classes.includes(name)) total += Number(counts[name] ?? 0) + alpha;
+    }
+    predictions.push(classes.map((name) => (Number(counts[name] ?? 0) + alpha) / total
+      / classes.filter((value) => value === name).length));
+    return predictions;
+  };
+
+  // Hedge over the experts; an implicit uniform expert keeps weight one.
+  const mixPredictions = (scores, predictions, count) => {
+    const weights = NUMBER_EXPERTS.map((name) =>
+      Math.exp(Math.max(-50, Math.min(50, Number(scores[name] ?? 0)))));
+    let total = 1;
+    for (const weight of weights) total += weight;
+    return Array.from({ length: count }, (_, j) => {
+      let value = 1 / count;
+      weights.forEach((weight, k) => { value += weight * predictions[k][j]; });
+      return value / total;
+    });
+  };
+
+  // Charge every expert, and the mixture itself, for one revealed card.
+  const scoreRound = (state, observations, remaining, roundIndex, prevPlayer, prevCpu, actual) => {
+    const count = remaining.length;
+    if (count < 2) return;
+    const predictions = expertPredictions(observations, remaining, roundIndex, prevPlayer, prevCpu);
+    const index = remaining.indexOf(actual);
+    const gain = Math.log(mixPredictions(state.scores, predictions, count)[index] * count);
+    NUMBER_EXPERTS.forEach((name, k) => {
+      state.scores[name] = Number(state.scores[name] ?? 0) + Math.log(predictions[k][index] * count);
+    });
+    state.edge += gain;
+    state.samples += 1;
+    state.edgeFast += EXPERT.edge_fast_rate * (gain - state.edgeFast);
+  };
+
+  const scoreSequence = (state, observations, playerSequence, cpuSequence) => {
+    const remaining = [...NUMBER_CARDS];
+    for (let index = 0; index < Math.min(5, playerSequence.length); index += 1) {
+      const card = playerSequence[index];
+      if (!remaining.includes(card)) break;
+      scoreRound(state, observations, [...remaining], index,
+        index ? playerSequence[index - 1] : 0,
+        index && cpuSequence.length >= index ? cpuSequence[index - 1] : 0,
+        card);
+      remaining.splice(remaining.indexOf(card), 1);
+    }
+  };
+
+  // Trust is the share of a decision handed to exploitation. It is earned
+  // slowly from the mixture's measured edge over a uniform guess and lost
+  // quickly: the cards already revealed this game are scored before deciding.
+  const numberPredictor = (observations, playerHistory = [], cpuHistory = []) => {
+    const stored = observations.numberModel;
+    const state = {
+      scores: { ...stored.scores }, edge: stored.edge, samples: stored.samples, edgeFast: stored.edgeFast,
+    };
+    scoreSequence(state, observations, playerHistory, cpuHistory);
+    let trust = 0;
+    if (state.samples > 0) {
+      const level = Math.min(state.edge / state.samples, state.edgeFast);
+      trust = profileFor("expert").exploit_cap
+        * Math.max(0, Math.min(1, level / EXPERT.trust_full_edge))
+        * Math.min(1, state.samples / EXPERT.trust_min_samples);
+    }
+    const cache = new Map();
+    const predict = (remaining, roundIndex, prevPlayer, prevCpu) => {
+      const key = `${remaining.join("")}|${roundIndex}|${prevPlayer}|${prevCpu}`;
+      if (!cache.has(key)) {
+        const mixed = mixPredictions(state.scores,
+          expertPredictions(observations, remaining, roundIndex, prevPlayer, prevCpu), remaining.length);
+        cache.set(key, Object.fromEntries(remaining.map((card, i) => [card, mixed[i]])));
+      }
+      return cache.get(key);
+    };
+    return { predict, trust };
+  };
+
+  // Value when the remaining cards pair up uniformly: the basic-mode equilibrium.
+  const matchingCache = new Map();
+  const matchingValue = (cpu, player, scoreDiff) => {
+    const key = `${cpu.join("")}|${player.join("")}|${scoreDiff}`;
+    if (!matchingCache.has(key)) {
+      let total = 0;
+      let count = 0;
+      for (const order of permutations(player)) {
+        let diff = scoreDiff;
+        cpu.forEach((cpuCard, i) => { diff += roundPayoff(cpuCard, order[i]); });
+        total += terminalUtility(diff);
+        count += 1;
+      }
+      matchingCache.set(key, total / count);
+    }
+    return matchingCache.get(key);
+  };
+
+  const without = (cards, card) => cards.filter((value) => value !== card);
+
+  // Mixed number-card policy: equilibrium play, tilted by earned trust. Each
+  // cell of the card-versus-card matrix blends the equilibrium value of the
+  // resulting position with the value of exploiting the predicted habits.
+  const expertNumberDistribution = ({
+    cpuRemaining, playerRemaining, scoreDiff = 0, roundIndex = 0, mode = "basic",
+    cpuBoard = [], playerBoard = [], cpuCards: cpuFunctions, playerCards: playerFunctions,
+    cpuMajorScore = 0, playerMajorScore = 0, minorLead = 0, planningSeed = 0,
+  }) => {
+    const cpuCards = [...new Set(cpuRemaining)].sort();
+    const playerCards = [...new Set(playerRemaining)].sort();
+    if (cpuCards.length === 0 || cpuCards.length !== playerCards.length) return [];
+    const observations = observationStore.modes[mode] ?? observationStore.modes.basic;
+    const { predict, trust } = numberPredictor(observations, playerBoard, cpuBoard);
+    const entries = (probabilities) => cpuCards
+      .map((card, i) => ({ action: card, probability: probabilities[i] }))
+      .filter((entry) => entry.probability > 0);
+    if (mode === "advanced" && cpuFunctions && playerFunctions) {
+      return entries(advancedNumberProbabilities(cpuCards, playerCards, roundIndex, observations, {
+        cpuBoard, playerBoard, cpuCards: cpuFunctions, playerCards: playerFunctions,
+        cpuMajorScore, playerMajorScore, minorLead,
+      }, predict, trust, planningSeed));
+    }
+    // Uniform play is the exact basic-mode equilibrium.
+    if (cpuCards.length === 1 || trust <= 0) return entries(cpuCards.map(() => 1 / cpuCards.length));
+
+    const memo = new Map();
+    const exploit = (cpu, player, diff, prevPlayer, prevCpu) => {
+      if (cpu.length === 0) return terminalUtility(diff);
+      const key = `${cpu.join("")}|${player.join("")}|${diff}|${prevPlayer}|${prevCpu}`;
+      if (memo.has(key)) return memo.get(key);
+      const prediction = predict(player, roundIndex + cpuCards.length - cpu.length, prevPlayer, prevCpu);
+      let best = -Infinity;
+      for (const cpuCard of cpu) {
+        let total = 0;
+        for (const playerCard of player) {
+          total += prediction[playerCard] * exploit(without(cpu, cpuCard), without(player, playerCard),
+            diff + roundPayoff(cpuCard, playerCard), playerCard, cpuCard);
+        }
+        best = Math.max(best, total);
+      }
+      memo.set(key, best);
+      return best;
+    };
+    const prediction = predict(playerCards, roundIndex, playerBoard.at(-1) ?? 0, cpuBoard.at(-1) ?? 0);
+    const matrix = cpuCards.map((cpuCard) => {
+      const nextCpu = without(cpuCards, cpuCard);
+      const children = playerCards.map((playerCard) => ({
+        nextPlayer: without(playerCards, playerCard),
+        diff: scoreDiff + roundPayoff(cpuCard, playerCard),
+        playerCard,
+      }));
+      let expected = 0;
+      for (const { nextPlayer, diff, playerCard } of children) {
+        expected += prediction[playerCard] * exploit(nextCpu, nextPlayer, diff, playerCard, cpuCard);
+      }
+      return children.map(({ nextPlayer, diff }) =>
+        (1 - trust) * matchingValue(nextCpu, nextPlayer, diff) + trust * expected);
+    });
+    return entries(solveMatrix(matrix));
+  };
+
+  // Closed-loop search through the function phase. With few cards left the
+  // whole remaining tree is solved as nested matrix games; earlier, each
+  // first-card pairing is valued by seeded random completions of both hands,
+  // so no player order is privileged.
+  const advancedNumberProbabilities = (cpuCards, playerCards, roundIndex, observations, context, predict, trust, planningSeed) => {
     if (context.cpuBoard.length !== roundIndex || context.playerBoard.length !== roundIndex
       || [...context.cpuBoard, ...cpuCards].sort().join("") !== "12345"
       || [...context.playerBoard, ...playerCards].sort().join("") !== "12345") {
@@ -505,52 +821,62 @@
     }
     const profile = profileFor("expert");
     const model = functionModel(context.cpuCards, context.playerCards, observations);
-    const scenarios = permutations(playerCards).map((sequence) => {
-      let remaining = playerCards;
-      let probability = 1;
-      sequence.forEach((card, i) => {
-        probability *= predictNumberDistribution({ playerRemaining: remaining,
-          roundIndex: roundIndex + i, difficulty: "expert", observations })[card];
-        remaining = remaining.filter((value) => value !== card);
-      });
-      return { sequence, probability };
-    });
-    const sampled = new Map();
-    for (let sample = 0; sample < profile.planning_samples; sample += 1) {
-      const quantile = (sample + 0.5) / profile.planning_samples;
-      let cumulative = 0;
-      let selected = scenarios.at(-1).sequence;
-      for (const { sequence, probability } of scenarios) {
-        cumulative += probability;
-        if (quantile < cumulative) { selected = sequence; break; }
+    const match = matchContext(context.cpuCards, context.cpuMajorScore, context.playerMajorScore, context.minorLead);
+    // Numbers are countered as hard as the function phase: a player who has
+    // shown no tactical play is assumed to keep drawing from the prediction.
+    const share = 1 - model.weight * (1 - trust);
+    const leaves = new Map();
+    let randomState = planningSeed % (policy.planningModulus - 1) + 1;
+
+    const leaf = (cpuBoard, playerBoard) => {
+      const key = `${cpuBoard.join("")}|${playerBoard.join("")}`;
+      if (!leaves.has(key)) {
+        leaves.set(key, evaluateFunctions(cpuBoard, playerBoard, context.cpuCards, match, model, false).value);
       }
-      const key = selected.join("");
-      if (!sampled.has(key)) sampled.set(key, { sequence: selected, probability: 0 });
-      sampled.get(key).probability += 1 / profile.planning_samples;
-    }
-    return cpuCards.map((first) => {
-      const tails = permutations(cpuCards.filter((card) => card !== first));
-      const width = Math.min(profile.planning_width, tails.length);
-      const candidates = Array.from({ length: width }, (_, i) => tails[Math.floor((i + 0.5) * tails.length / width)]);
-      const score = Math.max(...candidates.map((tail) => [...sampled.values()].reduce(
-        (total, { sequence, probability }) => total + probability * evaluateFunctions(
-          [...context.cpuBoard, first, ...tail], [...context.playerBoard, ...sequence],
-          context.cpuCards, context.cpuMajorScore, model, profile.planning_iterations,
-        ).value, 0)));
-      return { action: first, score };
-    });
+      return leaves.get(key);
+    };
+    const shuffled = (source) => {
+      const cards = [...source];
+      for (let i = cards.length - 1; i > 0; i -= 1) {
+        randomState = randomState * policy.planningMultiplier % policy.planningModulus;
+        const j = randomState % (i + 1);
+        [cards[i], cards[j]] = [cards[j], cards[i]];
+      }
+      return cards;
+    };
+    const rollout = (cpuBoard, playerBoard, cpuRest, playerRest) => {
+      let total = 0;
+      for (let sample = 0; sample < profile.planning_samples; sample += 1) {
+        const cpuTail = shuffled(cpuRest);
+        total += leaf([...cpuBoard, ...cpuTail], [...playerBoard, ...shuffled(playerRest)]);
+      }
+      return total / profile.planning_samples;
+    };
+    const solve = (cpuBoard, playerBoard, cpuRest, playerRest) => {
+      if (cpuRest.length === 1) {
+        return { probabilities: [1], value: leaf([...cpuBoard, ...cpuRest], [...playerBoard, ...playerRest]) };
+      }
+      const prediction = predict(playerRest, cpuBoard.length, playerBoard.at(-1) ?? 0, cpuBoard.at(-1) ?? 0);
+      const exact = cpuRest.length <= profile.planning_exact_cards;
+      const matrix = cpuRest.map((cpuCard) => {
+        const values = playerRest.map((playerCard) => {
+          const child = [[...cpuBoard, cpuCard], [...playerBoard, playerCard],
+            without(cpuRest, cpuCard), without(playerRest, playerCard)];
+          return exact ? solve(...child).value : rollout(...child);
+        });
+        let expected = 0;
+        playerRest.forEach((playerCard, j) => { expected += prediction[playerCard] * values[j]; });
+        return values.map((value) => (1 - share) * value + share * expected);
+      });
+      const probabilities = solveMatrix(matrix, false);
+      return { probabilities, value: columnFloor(probabilities, matrix) };
+    };
+    return solve(context.cpuBoard, context.playerBoard, cpuCards, playerCards).probabilities;
   };
 
   const chooseFunctionAction = (state, rng = Math.random) => {
     if (state.difficulty === "expert") {
-      const distribution = expertFunctionDistribution(state);
-      const roll = rng();
-      let cumulative = 0;
-      for (const entry of distribution) {
-        cumulative += entry.probability;
-        if (roll < cumulative) return entry.action;
-      }
-      return distribution.at(-1)?.action ?? null;
+      return draw(expertFunctionDistribution(state), rng);
     }
     return chooseFromScores(
       scoreFunctionActions(state),
@@ -561,16 +887,40 @@
     );
   };
 
-  const recordNumberSequence = (mode, sequence) => {
+  // Record one completed five-card order and the CPU cards it faced.
+  const recordNumberSequence = (mode, sequence, cpuSequence = []) => {
     const observations = observationStore.modes[mode] ?? observationStore.modes.basic;
-    observations.numberCounts.forEach((row) => {
-      NUMBER_CARDS.forEach((card) => {
-        row[String(card)] = Number(row[String(card)] ?? 0) * policy.observationDecay;
-      });
-    });
-    sequence.slice(0, 5).forEach((card, roundIndex) => {
-      const row = observations.numberCounts[roundIndex];
-      row[String(card)] = Number(row[String(card)] ?? 0) + 1;
+    const model = observations.numberModel;
+    const played = sequence.slice(0, 5);
+    const faced = cpuSequence.slice(0, 5);
+    NUMBER_EXPERTS.forEach((name) => { model.scores[name] = Number(model.scores[name] ?? 0) * EXPERT.score_decay; });
+    model.edge *= EXPERT.score_decay;
+    model.samples *= EXPERT.score_decay;
+    // Score with the tables as they stood before this game, then learn from it.
+    scoreSequence(model, observations, played, faced);
+
+    const tables = [[observations.numberCounts, policy.observationDecay], [model.positionFast, EXPERT.fast_decay]];
+    for (const name of ["afterOwn", "afterCpu", "reaction"]) {
+      tables.push([Object.values(model[name]), policy.observationDecay]);
+    }
+    for (const [rows, rate] of tables) {
+      for (const row of rows) for (const key of Object.keys(row)) row[key] = Number(row[key]) * rate;
+    }
+    const remaining = [...NUMBER_CARDS];
+    played.forEach((card, index) => {
+      observations.numberCounts[index][String(card)] += 1;
+      model.positionFast[index][String(card)] += 1;
+      const fresh = remaining.includes(card);
+      if (index && fresh) {
+        const previous = played[index - 1];
+        model.afterOwn[String(previous)][String(card)] += 1;
+        if (faced.length >= index) {
+          const cpuPrevious = faced[index - 1];
+          model.afterCpu[String(cpuPrevious)][String(card)] += 1;
+          model.reaction[REACTION_OUTCOMES[roundPayoff(cpuPrevious, previous) + 1]][rankClass(card, remaining)] += 1;
+        }
+      }
+      if (fresh) remaining.splice(remaining.indexOf(card), 1);
     });
     observations.completedSequences += 1;
     saveStore();
@@ -639,6 +989,7 @@
     scoreNumberActions,
     scoreFunctionActions,
     expertFunctionDistribution,
+    expertNumberDistribution,
     getOpponentCounterWeight: (mode = "advanced") => counterWeight(observationStore.modes[mode]),
     resolveFunctionActions,
     roundPayoff,

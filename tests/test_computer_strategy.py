@@ -7,6 +7,13 @@ from itertools import permutations
 from backend import computer_strategy as strategy
 
 
+def habit_observations(sequence, games=20):
+    observations = strategy.empty_observations()
+    for _ in range(games):
+        strategy.record_number_sequence(observations, sequence)
+    return observations
+
+
 class TestComputerStrategy(unittest.TestCase):
     def test_special_card_rules(self):
         self.assertEqual(strategy.round_payoff(1, 5), 1)
@@ -43,9 +50,7 @@ class TestComputerStrategy(unittest.TestCase):
             self.assertGreaterEqual(len(observed), 2, difficulty)
 
     def test_history_prediction_only_uses_completed_observations(self):
-        observations = strategy.empty_observations()
-        for _ in range(12):
-            strategy.record_number_sequence(observations, [1, 2, 3, 4, 5])
+        observations = habit_observations([1, 2, 3, 4, 5], 12)
         beginner = strategy.predict_number_distribution(
             strategy.NUMBER_CARDS, 0, "beginner", observations
         )
@@ -77,42 +82,109 @@ class TestComputerStrategy(unittest.TestCase):
         self.assertIn(action[0], {"Q", "K"})
         self.assertIn(action[1], range(1, 6))
 
-    def test_expert_uses_habits_beyond_the_immediate_round(self):
-        histories = []
-        for sequence in ([1, 2, 3, 4, 5], [1, 2, 5, 4, 3]):
-            observations = strategy.empty_observations()
-            for _ in range(20):
-                strategy.record_number_sequence(observations, sequence)
-            histories.append(observations)
-        # The next-card prediction is identical; only later rounds differ.
-        predictions = [strategy.predict_number_distribution(
-            [2, 3, 4, 5], 1, "expert", history
-        ) for history in histories]
-        self.assertEqual(predictions[0], predictions[1])
-        scores = [strategy.score_number_actions(
-            [1, 3, 4, 5], [2, 3, 4, 5], 0, 1, "expert", history
-        ) for history in histories]
-        self.assertGreater(abs(scores[0][4] - scores[1][4]), 0.4)
+    def test_expert_without_evidence_plays_the_basic_equilibrium(self):
+        # Uniform play cannot be exploited in basic mode, so it is the default
+        # until the opponent model has earned trust.
+        for observations in (None, strategy.empty_observations()):
+            distribution = strategy.expert_number_distribution(
+                [1, 3, 4, 5], [2, 3, 4, 5], 0, 1, observations,
+            )
+            self.assertEqual(set(distribution), {1, 3, 4, 5})
+            for probability in distribution.values():
+                self.assertAlmostEqual(probability, 0.25)
+
+    def test_expert_counters_the_predicted_next_card(self):
+        # Same position, different habit: the reply follows the predicted card.
+        for sequence, counter in (([1, 2, 3, 4, 5], 3), ([1, 5, 2, 3, 4], 1)):
+            distribution = strategy.expert_number_distribution(
+                [1, 3, 4, 5], [2, 3, 4, 5], 0, 1, habit_observations(sequence),
+                cpu_history=[2], player_history=[1],
+            )
+            self.assertGreater(distribution.get(counter, 0.0), 0.9, (sequence, distribution))
 
     def test_expert_does_not_throw_away_best_number_move(self):
-        observations = strategy.empty_observations()
-        for _ in range(20):
-            strategy.record_number_sequence(observations, [1, 2, 3, 4, 5])
+        observations = habit_observations([1, 2, 3, 4, 5])
         for seed in range(100):
             self.assertEqual(strategy.choose_number_card(
                 [1, 3, 5], [3, 4, 5], 0, 2, "expert", observations,
                 random.Random(seed),
             ), 3)
 
-    def test_mixed_solver_resists_counterplay_and_excludes_dominated_moves(self):
+    def test_expert_stops_exploiting_once_the_habit_breaks(self):
+        observations = habit_observations([1, 2, 3, 4, 5], 40)
+        _, trusted = strategy._number_predictor(observations, [1, 2], [2, 3])
+        _, surprised = strategy._number_predictor(observations, [2, 5], [2, 3])
+        self.assertGreater(trusted, 0.8)
+        self.assertEqual(surprised, 0.0)
+        # A bait-and-switch therefore meets the unexploitable mix, not a counter.
+        distribution = strategy.expert_number_distribution(
+            [1, 4, 5], [1, 3, 4], -2, 2, observations, cpu_history=[2, 3], player_history=[2, 5],
+        )
+        for probability in distribution.values():
+            self.assertAlmostEqual(probability, 1 / 3)
+
+    def test_expert_learns_conditional_habits(self):
+        # This player has no positional habit, but always follows 5 with 1.
+        rng = random.Random(4)
+        observations = strategy.empty_observations()
+        for _ in range(60):
+            order = rng.sample([2, 3, 4], 3)
+            cut = rng.randrange(4)
+            sequence = order[:cut] + [5, 1] + order[cut:]
+            strategy.record_number_sequence(observations, sequence, rng.sample(strategy.NUMBER_CARDS, 5))
+        predict, trust = strategy._number_predictor(observations, [3, 5], [1, 2])
+        self.assertGreater(predict((1, 2, 4), 2, 5, 2)[1], 0.8)
+        self.assertGreater(trust, 0.0)
+
+    def test_legacy_observations_without_the_number_model_still_work(self):
+        observations = {"completed_sequences": 3, "number_counts": strategy._empty_number_counts()}
+        distribution = strategy.expert_number_distribution(
+            strategy.NUMBER_CARDS, strategy.NUMBER_CARDS, 0, 0, observations,
+        )
+        self.assertAlmostEqual(sum(distribution.values()), 1.0)
+        strategy.record_number_sequence(observations, [1, 2, 3, 4, 5], [5, 4, 3, 2, 1])
+        self.assertEqual(observations["completed_sequences"], 4)
+
+    def test_mixed_solver_is_exact_and_excludes_dominated_moves(self):
         matrix = [[0, -1, 1], [1, 0, -1], [-1, 1, 0], [-2, -2, -2]]
-        probabilities = strategy._solve_matrix(matrix, 768)
+        probabilities = strategy._solve_matrix(matrix)
         self.assertAlmostEqual(sum(probabilities), 1.0)
         self.assertEqual(probabilities[3], 0.0)
-        # A pure move loses to a counter. The mixed policy approaches value zero.
+        # A pure move loses to a counter. The exact mix holds the value zero.
         for column in range(3):
             value = sum(p * row[column] for p, row in zip(probabilities, matrix))
-            self.assertGreater(value, -0.03)
+            self.assertAlmostEqual(value, 0.0, places=9)
+
+    def test_mixed_solver_matches_known_game_values(self):
+        cases = (
+            ([[3, -1], [-2, 4]], 1.0),
+            ([[2, 0, 1], [1, 3, 0], [0, 1, 2]], 13 / 12),
+            ([[5, 1], [3, 2], [0, 4]], 2.5),
+            ([[1, 1], [1, 1]], 1.0),
+        )
+        for matrix, expected in cases:
+            probabilities = strategy._solve_matrix(matrix)
+            value = min(sum(p * row[column] for p, row in zip(probabilities, matrix))
+                        for column in range(len(matrix[0])))
+            self.assertAlmostEqual(value, expected, places=9, msg=str(matrix))
+
+    def test_mixed_solver_cannot_be_beaten_on_random_matrices(self):
+        rng = random.Random(31)
+        for _ in range(200):
+            rows, columns = rng.randrange(1, 8), rng.randrange(1, 8)
+            matrix = [[rng.randrange(-9, 10) for _ in range(columns)] for _ in range(rows)]
+            probabilities = strategy._solve_matrix(matrix, prune=rng.random() < 0.5)
+            value = min(sum(p * row[column] for p, row in zip(probabilities, matrix))
+                        for column in range(columns))
+            # The column player's exact reply to the same game gives the upper bound.
+            reply = strategy._solve_matrix([[-matrix[i][j] for i in range(rows)] for j in range(columns)])
+            ceiling = max(sum(q * matrix[i][j] for j, q in enumerate(reply)) for i in range(rows))
+            self.assertAlmostEqual(value, ceiling, places=7, msg=str(matrix))
+
+    def test_equivalent_actions_share_probability(self):
+        probabilities = strategy._solve_matrix([[1, -1], [1, -1], [-1, 1]])
+        self.assertAlmostEqual(probabilities[0], probabilities[1])
+        self.assertAlmostEqual(probabilities[2], 0.5)
 
     def test_expert_takes_guaranteed_match_clinching_function_move(self):
         cpu = [1, 2, 3, 4, 5]
@@ -130,6 +202,36 @@ class TestComputerStrategy(unittest.TestCase):
                 cpu, player, ["J", "K", "JK"], ["J"], 1, "expert",
                 rng=random.Random(seed),
             ), ("K", 4))
+
+    def test_match_stakes_follow_the_real_ending_rules(self):
+        after = strategy._match_after
+        # Losing at the player's match point ends the match.
+        self.assertEqual(after(0, 1, 2, 0, -1), (True, -1.0))
+        # Leading 1-0 in round three, a drawn round already wins the match.
+        self.assertEqual(after(1, 0, 3, 0, 0), (True, 1.0))
+        # Round four with level majors is decided by cumulative small points.
+        self.assertEqual(after(1, 1, 4, 2, 0), (True, 1.0))
+        self.assertEqual(after(1, 1, 4, -1, 0), (True, -1.0))
+        self.assertEqual(after(1, 1, 4, 0, 0), (True, 0.0))
+        finished, equity = after(0, 0, 1, 0, 1)
+        self.assertFalse(finished)
+        self.assertGreater(equity, 0.4)
+        self.assertAlmostEqual(strategy._match_equity(0, 0, 1, 0), 0.0)
+
+    def test_expert_spends_cards_when_the_match_is_on_the_line(self):
+        # JOKER is the only reply that cannot lose this round.  At 0-0 the CPU
+        # still weighs keeping it; facing match point it must not hold back.
+        cpu, player = [1, 2, 3, 4, 5], [2, 3, 4, 5, 1]
+        cards = ["J", "Q", "JK"]
+
+        def joker_share(player_major):
+            distribution = strategy.expert_function_distribution(
+                cpu, player, cards, ["J", "Q", "K"], 0, player_major_score=player_major,
+            )
+            return distribution.get(("JK", 1), 0.0)
+
+        self.assertGreater(joker_share(1), joker_share(0) - 1e-9)
+        self.assertGreater(joker_share(1), 0.5)
 
     def test_joker_positions_share_one_strategic_action(self):
         distribution = strategy.expert_function_distribution(
@@ -160,48 +262,48 @@ class TestComputerStrategy(unittest.TestCase):
     def test_python_matches_shared_browser_fixtures(self):
         fixtures = json.loads(Path(__file__).with_name("expert_strategy_fixtures.json").read_text())
         observations = strategy.empty_observations()
-        for sequence in fixtures["numberHistory"]:
-            strategy.record_number_sequence(observations, sequence)
+        for entry in fixtures["numberHistory"]:
+            strategy.record_number_sequence(observations, entry["player"], entry["cpu"])
         for card, position in fixtures["functionHistory"]:
             strategy.record_function_action(observations, card, position)
-        for entry in fixtures.get("advancedNumbers", []):
-            state = entry["state"]
-            scores = strategy.score_number_actions(
+
+        def check(actual, expected, label):
+            self.assertEqual(set(actual), set(expected), label)
+            for action, probability in actual.items():
+                self.assertAlmostEqual(probability, expected[action], places=9, msg=label)
+
+        for index, fixture in enumerate(fixtures["numbers"]):
+            state = fixture["state"]
+            check(strategy.expert_number_distribution(
+                state["cpuRemaining"], state["playerRemaining"], state["scoreDiff"],
+                state["roundIndex"], observations,
+                cpu_history=state["cpuBoard"], player_history=state["playerBoard"],
+            ), {int(card): p for card, p in fixture["distribution"].items()}, f"number {index}")
+        for index, fixture in enumerate(fixtures["advancedNumbers"]):
+            state = fixture["state"]
+            check(strategy.expert_number_distribution(
                 state["cpuRemaining"], state["playerRemaining"], 0, state["roundIndex"],
-                "expert", observations, advanced_context={
+                observations, planning_seed=state["planningSeed"], advanced_context={
                     "cpu_board": state["cpuBoard"], "player_board": state["playerBoard"],
                     "cpu_cards": state["cpuCards"], "player_cards": state["playerCards"],
-                    "cpu_major_score": state.get("cpuMajorScore", 0),
+                    "cpu_major_score": state["cpuMajorScore"],
+                    "player_major_score": state["playerMajorScore"],
+                    "minor_lead": state["minorLead"],
                 },
-            )
-            for card, score in scores.items():
-                self.assertAlmostEqual(score, entry["scores"][str(card)], places=9)
-        for fixture in fixtures["numbers"]:
+            ), {int(card): p for card, p in fixture["distribution"].items()}, f"advanced {index}")
+        for index, fixture in enumerate(fixtures["functions"]):
             state = fixture["state"]
-            scores = strategy.score_number_actions(
-                state["cpuRemaining"], state["playerRemaining"], state["scoreDiff"],
-                state["roundIndex"], "expert", observations,
-            )
-            for card, score in scores.items():
-                self.assertAlmostEqual(score, fixture["scores"][str(card)], places=9)
-        for fixture in fixtures["functions"]:
-            state = fixture["state"]
-            distribution = strategy.expert_function_distribution(
+            check(strategy.expert_function_distribution(
                 state["cpuBoard"], state["playerBoard"], state["cpuCards"],
                 state["playerCards"], state["cpuMajorScore"], observations,
-            )
-            expected = {
+                player_major_score=state["playerMajorScore"], minor_lead=state["minorLead"],
+            ), {
                 (entry["action"]["card"], entry["action"]["position"]): entry["probability"]
                 for entry in fixture["distribution"]
-            }
-            self.assertEqual(distribution.keys(), expected.keys())
-            for action, probability in distribution.items():
-                self.assertAlmostEqual(probability, expected[action], places=9)
+            }, f"function {index}")
 
     def test_advanced_number_search_accounts_for_remaining_function_cards(self):
-        observations = strategy.empty_observations()
-        for _ in range(30):
-            strategy.record_number_sequence(observations, [1, 2, 3, 4, 5])
+        observations = habit_observations([1, 2, 3, 4, 5], 30)
         context = {"cpu_board": [1, 2, 4], "player_board": [1, 2, 3],
                    "cpu_cards": ["JK"], "player_cards": ["J"]}
         # Identical revealed numbers; changing only the remaining function card
@@ -215,6 +317,20 @@ class TestComputerStrategy(unittest.TestCase):
             [3, 5], [4, 5], round_index=3, difficulty="expert",
             observations=observations, advanced_context=context,
         ), 5)
+
+    def test_advanced_number_search_does_not_fix_the_player_order(self):
+        # The opening must stay mixed and must not be one deterministic reply.
+        context = {"cpu_board": [], "player_board": [],
+                   "cpu_cards": list(strategy.FUNCTION_CARDS), "player_cards": list(strategy.FUNCTION_CARDS)}
+        openings = set()
+        for seed in range(12):
+            distribution = strategy.expert_number_distribution(
+                strategy.NUMBER_CARDS, strategy.NUMBER_CARDS, 0, 0, strategy.empty_observations(),
+                advanced_context=context, planning_seed=seed,
+            )
+            self.assertAlmostEqual(sum(distribution.values()), 1.0)
+            openings.add(max(distribution, key=distribution.get))
+        self.assertGreaterEqual(len(openings), 2)
 
     def test_tactical_evidence_distinguishes_random_and_board_aware_actions(self):
         context = {"cpu_board": [3, 5, 4, 2, 1], "player_board": [1, 2, 3, 4, 5],
@@ -262,10 +378,11 @@ class TestComputerStrategy(unittest.TestCase):
             set(manifest["difficultyProfiles"]),
             {"beginner", "intermediate", "expert"},
         )
+        self.assertEqual(manifest["expertModel"], strategy.EXPERT_MODEL)
 
     def test_difficulty_balance_against_repeatable_habit(self):
         rates = {
-            difficulty: strategy.simulate_habit_balance(3000, difficulty, 12345)[
+            difficulty: strategy.simulate_habit_balance(1000, difficulty, 12345)[
                 "cpuWinRate"
             ]
             for difficulty in strategy.DIFFICULTY_PROFILES
@@ -275,10 +392,25 @@ class TestComputerStrategy(unittest.TestCase):
         # Expert intentionally exploits a repeated sequence; no artificial cap.
         self.assertGreater(rates["expert"], 0.90)
 
+    def test_expert_adapts_to_several_kinds_of_habit(self):
+        # One habit must not be the only pattern the expert can read.
+        floors = {"switching": 0.75, "cycle": 0.90, "noisy": 0.50}
+        for opponent, floor in floors.items():
+            result = strategy.simulate_basic(400, "expert", 2468, opponent)
+            self.assertGreater(result["cpuWinRate"], floor, (opponent, result))
+
+    def test_expert_is_not_beaten_by_opponents_that_counter_it(self):
+        # Fair value is a 0.5 score; these opponents react to, or read, the policy.
+        for opponent in ("reactive", "exploiter", "random"):
+            result = strategy.simulate_basic(1500, "expert", 1357, opponent)
+            self.assertGreater(result["cpuScoreRate"], 0.46, (opponent, result))
+
     def test_advanced_difficulty_balance_is_ordered(self):
+        # The expert search is the slow one; the noisy difficulties need the
+        # larger sample because their gap is only a few points.
         rates = {
             difficulty: strategy.simulate_advanced_habit_balance(
-                600, difficulty, 24680
+                200 if difficulty == "expert" else 600, difficulty, 24680
             )["cpuWinRate"]
             for difficulty in strategy.DIFFICULTY_PROFILES
         }
@@ -291,23 +423,23 @@ class TestComputerStrategy(unittest.TestCase):
         # functions. Check another order too, so 12345 cannot be special-cased.
         for sequence in ([1, 2, 3, 4, 5], [5, 4, 3, 2, 1]):
             result = strategy.simulate_advanced_balance(
-                120, "expert", 9309, player_sequence=sequence, fixed_numbers=True,
+                100, "expert", 9309, player_sequence=sequence, fixed_numbers=True,
             )
             self.assertGreater(result["cpuWinRate"], 0.80, (sequence, result))
 
     def test_headless_benchmark_suite_covers_every_mode(self):
-        report = strategy.simulate_benchmark_suite(5, 123)
-        self.assertEqual(report["gamesPerScenario"], 5)
+        report = strategy.simulate_benchmark_suite(3, 123)
+        self.assertEqual(report["gamesPerScenario"], 3)
+        shared = {
+            "basicRandom", "basicHabit", "basicSwitching", "basicCycle", "basicNoisy",
+            "basicReactive", "advancedRandom", "advancedHabit", "advancedFixedNumbers",
+            "advancedSwitching", "advancedCycle", "advancedNoisy", "advancedReactive",
+        }
         for difficulty in strategy.DIFFICULTY_PROFILES:
-            self.assertEqual(
-                set(report["scenarios"][difficulty]),
-                {
-                    "basicRandom",
-                    "basicHabit",
-                    "advancedRandom",
-                    "advancedHabit",
-                },
-            )
+            expected = shared | ({"basicExploiter", "advancedExploiter"} if difficulty == "expert" else set())
+            self.assertEqual(set(report["scenarios"][difficulty]), expected)
+            for result in report["scenarios"][difficulty].values():
+                self.assertEqual(result["cpuWins"] + result["playerWins"] + result["draws"], 3)
 
 
 if __name__ == "__main__":

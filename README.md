@@ -24,9 +24,9 @@ https://jwander0820.github.io/one2five-12345-Gaming/
 
 ## 電腦出牌策略
 
-網頁版的電腦採用規則式隨機策略，普通與進階模式皆可選擇初階、中階或高階。策略會評估剩餘牌、目前比分與後續盤面，再加入常態分布雜訊，避免出牌順序完全固定。
+網頁版的電腦採用規則式隨機策略，普通與進階模式皆可選擇初階、中階或高階。初階與中階會評估剩餘牌、目前比分與後續盤面，再加入常態分布雜訊。高階不加雜訊：它把每次出牌當成雙方同時選擇的賽局，精確求出混合策略，只在對手模型實際猜中玩家時才偏向反制。
 
-完整對局後，頁面會在瀏覽器本機統計玩家各回合的出牌習慣；資料不會上傳，可從戰績面板清除。正式網站仍是純 GitHub Pages，不需要執行中的 Python 後端。
+完整對局後，頁面會在瀏覽器本機統計玩家的出牌習慣（各回合位置、上一張牌之後接什麼、輸贏之後的反應）；資料不會上傳，可從戰績面板清除。正式網站仍是純 GitHub Pages，不需要執行中的 Python 後端。
 
 策略與難度參數集中在 `backend/computer_strategy.py`。部署或本機預覽前可重新產生靜態策略設定：
 
@@ -34,10 +34,22 @@ https://jwander0820.github.io/one2five-12345-Gaming/
 python backend/computer_strategy.py --export frontend/assets/generated
 ```
 
-演算法勝率不透過 UI 判定；可直接用 Python 執行無畫面對局。以下指令會分別模擬普通／進階模式，以及隨機／固定習慣對手，並輸出三種難度的 JSON 報告：
+演算法勝率不透過 UI 判定；可直接用 Python 執行無畫面對局。以下指令會模擬普通／進階模式下的多種對手（隨機、固定習慣、中途換習慣、輪替、帶雜訊的習慣、反制上一局，以及知道演算法的反制對手），並輸出三種難度的 JSON 報告。高階每一步都要解許多小賽局，進階模式每場約 0.2 秒，場數請依時間斟酌：
 
 ```powershell
-python backend/computer_strategy.py --simulate 10000 --benchmark suite --seed 12345 --report strategy-report.json
+python backend/computer_strategy.py --simulate 400 --benchmark suite --seed 12345 --report docs/strategy-benchmark.json
+```
+
+可精確枚舉的結論（普通模式 11/30、功能卡角色對稱、養成習慣後換一手的最佳反制）由另一支腳本計算：
+
+```powershell
+python backend/strategy_research.py --report docs/strategy-research.json
+```
+
+修改高階行為後，需重新產生 Python 與瀏覽器共用的比對資料：
+
+```powershell
+python tests/generate_expert_fixtures.py
 ```
 
 

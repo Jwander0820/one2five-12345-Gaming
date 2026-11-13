@@ -1,0 +1,340 @@
+{
+  "gamesPerScenario": 400,
+  "seed": 12345,
+  "scenarios": {
+    "beginner": {
+      "basicRandom": {
+        "games": 400,
+        "cpuWins": 144,
+        "playerWins": 135,
+        "draws": 121,
+        "cpuWinRate": 0.36,
+        "cpuScoreRate": 0.51125
+      },
+      "basicHabit": {
+        "games": 400,
+        "cpuWins": 164,
+        "playerWins": 122,
+        "draws": 114,
+        "cpuWinRate": 0.41,
+        "cpuScoreRate": 0.5525
+      },
+      "basicSwitching": {
+        "games": 400,
+        "cpuWins": 141,
+        "playerWins": 139,
+        "draws": 120,
+        "cpuWinRate": 0.3525,
+        "cpuScoreRate": 0.5025
+      },
+      "basicCycle": {
+        "games": 400,
+        "cpuWins": 156,
+        "playerWins": 144,
+        "draws": 100,
+        "cpuWinRate": 0.39,
+        "cpuScoreRate": 0.515
+      },
+      "basicNoisy": {
+        "games": 400,
+        "cpuWins": 143,
+        "playerWins": 137,
+        "draws": 120,
+        "cpuWinRate": 0.3575,
+        "cpuScoreRate": 0.5075
+      },
+      "basicReactive": {
+        "games": 400,
+        "cpuWins": 163,
+        "playerWins": 141,
+        "draws": 96,
+        "cpuWinRate": 0.4075,
+        "cpuScoreRate": 0.5275
+      },
+      "advancedRandom": {
+        "games": 400,
+        "cpuWins": 194,
+        "playerWins": 197,
+        "draws": 9,
+        "cpuWinRate": 0.485,
+        "cpuScoreRate": 0.49625
+      },
+      "advancedHabit": {
+        "games": 400,
+        "cpuWins": 179,
+        "playerWins": 212,
+        "draws": 9,
+        "cpuWinRate": 0.4475,
+        "cpuScoreRate": 0.45875
+      },
+      "advancedFixedNumbers": {
+        "games": 400,
+        "cpuWins": 189,
+        "playerWins": 205,
+        "draws": 6,
+        "cpuWinRate": 0.4725,
+        "cpuScoreRate": 0.48
+      },
+      "advancedSwitching": {
+        "games": 400,
+        "cpuWins": 203,
+        "playerWins": 191,
+        "draws": 6,
+        "cpuWinRate": 0.5075,
+        "cpuScoreRate": 0.515
+      },
+      "advancedCycle": {
+        "games": 400,
+        "cpuWins": 199,
+        "playerWins": 194,
+        "draws": 7,
+        "cpuWinRate": 0.4975,
+        "cpuScoreRate": 0.50625
+      },
+      "advancedNoisy": {
+        "games": 400,
+        "cpuWins": 206,
+        "playerWins": 189,
+        "draws": 5,
+        "cpuWinRate": 0.515,
+        "cpuScoreRate": 0.52125
+      },
+      "advancedReactive": {
+        "games": 400,
+        "cpuWins": 75,
+        "playerWins": 321,
+        "draws": 4,
+        "cpuWinRate": 0.1875,
+        "cpuScoreRate": 0.1925
+      }
+    },
+    "intermediate": {
+      "basicRandom": {
+        "games": 400,
+        "cpuWins": 171,
+        "playerWins": 140,
+        "draws": 89,
+        "cpuWinRate": 0.4275,
+        "cpuScoreRate": 0.53875
+      },
+      "basicHabit": {
+        "games": 400,
+        "cpuWins": 205,
+        "playerWins": 94,
+        "draws": 101,
+        "cpuWinRate": 0.5125,
+        "cpuScoreRate": 0.63875
+      },
+      "basicSwitching": {
+        "games": 400,
+        "cpuWins": 156,
+        "playerWins": 130,
+        "draws": 114,
+        "cpuWinRate": 0.39,
+        "cpuScoreRate": 0.5325
+      },
+      "basicCycle": {
+        "games": 400,
+        "cpuWins": 165,
+        "playerWins": 115,
+        "draws": 120,
+        "cpuWinRate": 0.4125,
+        "cpuScoreRate": 0.5625
+      },
+      "basicNoisy": {
+        "games": 400,
+        "cpuWins": 146,
+        "playerWins": 147,
+        "draws": 107,
+        "cpuWinRate": 0.365,
+        "cpuScoreRate": 0.49875
+      },
+      "basicReactive": {
+        "games": 400,
+        "cpuWins": 153,
+        "playerWins": 149,
+        "draws": 98,
+        "cpuWinRate": 0.3825,
+        "cpuScoreRate": 0.505
+      },
+      "advancedRandom": {
+        "games": 400,
+        "cpuWins": 243,
+        "playerWins": 150,
+        "draws": 7,
+        "cpuWinRate": 0.6075,
+        "cpuScoreRate": 0.61625
+      },
+      "advancedHabit": {
+        "games": 400,
+        "cpuWins": 214,
+        "playerWins": 180,
+        "draws": 6,
+        "cpuWinRate": 0.535,
+        "cpuScoreRate": 0.5425
+      },
+      "advancedFixedNumbers": {
+        "games": 400,
+        "cpuWins": 223,
+        "playerWins": 169,
+        "draws": 8,
+        "cpuWinRate": 0.5575,
+        "cpuScoreRate": 0.5675
+      },
+      "advancedSwitching": {
+        "games": 400,
+        "cpuWins": 228,
+        "playerWins": 171,
+        "draws": 1,
+        "cpuWinRate": 0.57,
+        "cpuScoreRate": 0.57125
+      },
+      "advancedCycle": {
+        "games": 400,
+        "cpuWins": 231,
+        "playerWins": 164,
+        "draws": 5,
+        "cpuWinRate": 0.5775,
+        "cpuScoreRate": 0.58375
+      },
+      "advancedNoisy": {
+        "games": 400,
+        "cpuWins": 205,
+        "playerWins": 187,
+        "draws": 8,
+        "cpuWinRate": 0.5125,
+        "cpuScoreRate": 0.5225
+      },
+      "advancedReactive": {
+        "games": 400,
+        "cpuWins": 85,
+        "playerWins": 314,
+        "draws": 1,
+        "cpuWinRate": 0.2125,
+        "cpuScoreRate": 0.21375
+      }
+    },
+    "expert": {
+      "basicRandom": {
+        "games": 400,
+        "cpuWins": 153,
+        "playerWins": 134,
+        "draws": 113,
+        "cpuWinRate": 0.3825,
+        "cpuScoreRate": 0.52375
+      },
+      "basicHabit": {
+        "games": 400,
+        "cpuWins": 398,
+        "playerWins": 1,
+        "draws": 1,
+        "cpuWinRate": 0.995,
+        "cpuScoreRate": 0.99625
+      },
+      "basicSwitching": {
+        "games": 400,
+        "cpuWins": 365,
+        "playerWins": 12,
+        "draws": 23,
+        "cpuWinRate": 0.9125,
+        "cpuScoreRate": 0.94125
+      },
+      "basicCycle": {
+        "games": 400,
+        "cpuWins": 394,
+        "playerWins": 2,
+        "draws": 4,
+        "cpuWinRate": 0.985,
+        "cpuScoreRate": 0.99
+      },
+      "basicNoisy": {
+        "games": 400,
+        "cpuWins": 250,
+        "playerWins": 73,
+        "draws": 77,
+        "cpuWinRate": 0.625,
+        "cpuScoreRate": 0.72125
+      },
+      "basicReactive": {
+        "games": 400,
+        "cpuWins": 152,
+        "playerWins": 128,
+        "draws": 120,
+        "cpuWinRate": 0.38,
+        "cpuScoreRate": 0.53
+      },
+      "basicExploiter": {
+        "games": 400,
+        "cpuWins": 155,
+        "playerWins": 143,
+        "draws": 102,
+        "cpuWinRate": 0.3875,
+        "cpuScoreRate": 0.515
+      },
+      "advancedRandom": {
+        "games": 400,
+        "cpuWins": 334,
+        "playerWins": 62,
+        "draws": 4,
+        "cpuWinRate": 0.835,
+        "cpuScoreRate": 0.84
+      },
+      "advancedHabit": {
+        "games": 400,
+        "cpuWins": 400,
+        "playerWins": 0,
+        "draws": 0,
+        "cpuWinRate": 1.0,
+        "cpuScoreRate": 1.0
+      },
+      "advancedFixedNumbers": {
+        "games": 400,
+        "cpuWins": 370,
+        "playerWins": 30,
+        "draws": 0,
+        "cpuWinRate": 0.925,
+        "cpuScoreRate": 0.925
+      },
+      "advancedSwitching": {
+        "games": 400,
+        "cpuWins": 375,
+        "playerWins": 25,
+        "draws": 0,
+        "cpuWinRate": 0.9375,
+        "cpuScoreRate": 0.9375
+      },
+      "advancedCycle": {
+        "games": 400,
+        "cpuWins": 400,
+        "playerWins": 0,
+        "draws": 0,
+        "cpuWinRate": 1.0,
+        "cpuScoreRate": 1.0
+      },
+      "advancedNoisy": {
+        "games": 400,
+        "cpuWins": 374,
+        "playerWins": 26,
+        "draws": 0,
+        "cpuWinRate": 0.935,
+        "cpuScoreRate": 0.935
+      },
+      "advancedReactive": {
+        "games": 400,
+        "cpuWins": 223,
+        "playerWins": 172,
+        "draws": 5,
+        "cpuWinRate": 0.5575,
+        "cpuScoreRate": 0.56375
+      },
+      "advancedExploiter": {
+        "games": 400,
+        "cpuWins": 173,
+        "playerWins": 225,
+        "draws": 2,
+        "cpuWinRate": 0.4325,
+        "cpuScoreRate": 0.435
+      }
+    }
+  }
+}

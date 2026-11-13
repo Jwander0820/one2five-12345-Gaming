@@ -45,10 +45,14 @@ global.ComputerStrategy.clearObservations();
 assert.equal(global.ComputerStrategy.getObservationSummary().basic, 0);
 
 const strategy = global.ComputerStrategy;
-for (const sequence of fixtures.numberHistory) {
-  strategy.recordNumberSequence("basic", sequence);
-  strategy.recordNumberSequence("advanced", sequence);
-}
+// Without evidence the expert plays the unexploitable uniform mix.
+const opening = strategy.expertNumberDistribution({
+  cpuRemaining: [1, 2, 3, 4, 5], playerRemaining: [1, 2, 3, 4, 5], mode: "basic",
+});
+assert.equal(opening.length, 5);
+opening.forEach(({ probability }) => assert.ok(Math.abs(probability - 0.2) < 1e-12));
+
+for (let game = 0; game < 20; game += 1) strategy.recordNumberSequence("basic", [1, 2, 3, 4, 5]);
 const endgame = {
   cpuRemaining: [1, 3, 5], playerRemaining: [3, 4, 5],
   scoreDiff: 0, roundIndex: 2, difficulty: "expert", mode: "basic",
@@ -56,6 +60,13 @@ const endgame = {
 for (const roll of [0, 0.1, 0.5, 0.999999]) {
   assert.equal(strategy.chooseNumberCard(endgame, () => roll), 3);
 }
+// A broken habit withdraws trust within the same game.
+const surprised = strategy.expertNumberDistribution({
+  cpuRemaining: [1, 4, 5], playerRemaining: [1, 3, 4], scoreDiff: -2, roundIndex: 2,
+  cpuBoard: [2, 3], playerBoard: [2, 5], mode: "basic",
+});
+surprised.forEach(({ probability }) => assert.ok(Math.abs(probability - 1 / 3) < 1e-12));
+strategy.clearObservations();
 const forcedWin = {
   cpuBoard: [1, 2, 3, 4, 5], playerBoard: [1, 4, 2, 5, 3],
   cpuCards: ["J", "K", "JK"], playerCards: ["J"],
@@ -66,34 +77,49 @@ for (const roll of [0, 0.1, 0.5, 0.999999]) {
 }
 
 // Both runtimes verify the same fixtures without spawning another runtime.
+// Regenerate them with: python tests/generate_expert_fixtures.py
+for (const { player, cpu } of fixtures.numberHistory) {
+  strategy.recordNumberSequence("basic", player, cpu);
+  strategy.recordNumberSequence("advanced", player, cpu);
+}
 for (const [card, position] of fixtures.functionHistory) {
   strategy.recordFunctionAction("advanced", card, position);
 }
-fixtures.numbers.forEach(({ state, scores }) => {
-  for (const { action, score } of strategy.scoreNumberActions(state)) {
-    assert.ok(Math.abs(score - scores[action]) < 1e-9);
+const keyed = (entries) => Object.fromEntries(entries.map(({ action, probability }) =>
+  [typeof action === "object" ? `${action.card}:${action.position}` : action, probability]));
+const assertSameDistribution = (entries, expected, label) => {
+  assert.ok(Math.abs(entries.reduce((sum, entry) => sum + entry.probability, 0) - 1) < 1e-9, label);
+  const actual = keyed(entries);
+  for (const key of new Set([...Object.keys(actual), ...Object.keys(expected)])) {
+    assert.ok(Math.abs((actual[key] ?? 0) - (expected[key] ?? 0)) < 1e-9, `${label} ${key}`);
   }
+};
+fixtures.numbers.forEach(({ state, distribution }, index) => {
+  assertSameDistribution(strategy.expertNumberDistribution(state), distribution, `number ${index}`);
 });
-fixtures.advancedNumbers.forEach(({ state, scores }) => {
+fixtures.advancedNumbers.forEach(({ state, distribution }, index) => {
   const beforeState = JSON.stringify(state);
   const beforeMemory = JSON.stringify([...memory]);
-  for (const { action, score } of strategy.scoreNumberActions(state)) {
-    assert.ok(Math.abs(score - scores[action]) < 1e-9, `advanced number ${action}`);
-  }
+  assertSameDistribution(strategy.expertNumberDistribution(state), distribution, `advanced number ${index}`);
   assert.equal(JSON.stringify(state), beforeState);
   assert.equal(JSON.stringify([...memory]), beforeMemory);
 });
-fixtures.functions.forEach(({ state, distribution: reference }) => {
-  const distribution = strategy.expertFunctionDistribution(state);
-  assert.ok(Math.abs(distribution.reduce((sum, entry) => sum + entry.probability, 0) - 1) < 1e-9);
-  const keyed = (entries) => Object.fromEntries(entries.map(({ action, probability }) =>
-    [`${action.card}:${action.position}`, probability]));
-  const actual = keyed(distribution);
-  const expected = keyed(reference);
-  for (const key of new Set([...Object.keys(actual), ...Object.keys(expected)])) {
-    assert.ok(Math.abs((actual[key] ?? 0) - (expected[key] ?? 0)) < 1e-9, key);
-  }
+fixtures.functions.forEach(({ state, distribution }, index) => {
+  assertSameDistribution(strategy.expertFunctionDistribution(state), keyed(distribution), `function ${index}`);
 });
+// Every expert card is legal and an opening stays cheap enough for the UI thread.
+const openingState = {
+  cpuRemaining: [1, 2, 3, 4, 5], playerRemaining: [1, 2, 3, 4, 5], roundIndex: 0,
+  cpuBoard: [], playerBoard: [], cpuCards: ["J", "Q", "K", "JK"], playerCards: ["J", "Q", "K", "JK"],
+  difficulty: "expert", mode: "advanced",
+};
+let seed = 0.123;
+const pseudoRandom = () => { seed = (seed * 9301 + 0.2113) % 1; return seed; };
+const startedAt = performance.now();
+for (let i = 0; i < 20; i += 1) {
+  assert.ok(openingState.cpuRemaining.includes(strategy.chooseNumberCard(openingState, pseudoRandom)));
+}
+assert.ok((performance.now() - startedAt) / 20 < 250, "advanced opening decision is too slow");
 strategy.clearObservations();
 
 const tacticalContext = {
@@ -117,6 +143,19 @@ delete require.cache[runtimePath];
 require(runtimePath);
 assert.equal(global.ComputerStrategy.getObservationSummary().advanced, 7);
 assert.equal(global.ComputerStrategy.getOpponentCounterWeight(), 0.35);
+// A store saved before the expert model existed keeps working and learning.
+global.ComputerStrategy.recordNumberSequence("advanced", [1, 2, 3, 4, 5], [5, 4, 3, 2, 1]);
+assert.equal(global.ComputerStrategy.getObservationSummary().advanced, 8);
+// The learned model survives a reload.
+const fullHands = { cpuRemaining: [1, 2, 3, 4, 5], playerRemaining: [1, 2, 3, 4, 5], mode: "basic" };
+for (let game = 0; game < 20; game += 1) {
+  global.ComputerStrategy.recordNumberSequence("basic", [1, 2, 3, 4, 5], [2, 3, 4, 5, 1]);
+}
+const learned = JSON.stringify(global.ComputerStrategy.expertNumberDistribution(fullHands));
+assert.notEqual(JSON.parse(learned).length, 5);
+delete require.cache[runtimePath];
+require(runtimePath);
+assert.equal(JSON.stringify(global.ComputerStrategy.expertNumberDistribution(fullHands)), learned);
 global.ComputerStrategy.clearObservations();
 
 console.log("computer strategy runtime checks passed");
