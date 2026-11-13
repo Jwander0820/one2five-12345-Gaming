@@ -82,8 +82,8 @@ for (const { player, cpu } of fixtures.numberHistory) {
   strategy.recordNumberSequence("basic", player, cpu);
   strategy.recordNumberSequence("advanced", player, cpu);
 }
-for (const [card, position] of fixtures.functionHistory) {
-  strategy.recordFunctionAction("advanced", card, position);
+for (const { card, position, context } of fixtures.functionHistory) {
+  strategy.recordFunctionAction("advanced", card, position, context);
 }
 const keyed = (entries) => Object.fromEntries(entries.map(({ action, probability }) =>
   [typeof action === "object" ? `${action.card}:${action.position}` : action, probability]));

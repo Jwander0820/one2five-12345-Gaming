@@ -21,6 +21,16 @@ from backend import computer_strategy as strategy  # noqa: E402
 FUNCTIONS = list(strategy.FUNCTION_CARDS)
 
 
+def snake_context(context: dict) -> dict:
+    """Fixture contexts use the browser's key names; Python uses snake_case."""
+    return {
+        "cpu_board": context["cpuBoard"], "player_board": context["playerBoard"],
+        "cpu_cards": context["cpuCards"], "player_cards": context["playerCards"],
+        "cpu_major_score": context["cpuMajorScore"],
+        "player_major_score": context["playerMajorScore"], "minor_lead": context["minorLead"],
+    }
+
+
 def build() -> dict:
     rng = random.Random(20261113)
     # A mostly habitual player with a few deviations, so trust is partial and
@@ -29,13 +39,31 @@ def build() -> dict:
     for game in range(24):
         player = [1, 2, 3, 4, 5] if game % 5 else rng.sample(strategy.NUMBER_CARDS, 5)
         number_history.append({"player": player, "cpu": rng.sample(strategy.NUMBER_CARDS, 5)})
-    function_history = [["K", 3]] * 9 + [["J", 2]] * 3
+    # Function replies come with the board they answered: mostly the best own
+    # card for that board, sometimes a random one, across two hand sizes.
+    function_history = []
+    for game in range(14):
+        hand = FUNCTIONS if game % 3 else ["Q", "K", "JK"]
+        context = {
+            "cpuBoard": rng.sample(strategy.NUMBER_CARDS, 5),
+            "playerBoard": rng.sample(strategy.NUMBER_CARDS, 5),
+            "cpuCards": FUNCTIONS if game % 3 else ["J", "Q", "K"], "playerCards": hand,
+            "cpuMajorScore": game % 2, "playerMajorScore": 0 if game % 3 else 1,
+            "minorLead": game % 4 - 1,
+        }
+        replies = strategy._function_actions(hand)
+        alone = strategy._function_diffs(tuple(context["cpuBoard"]), tuple(context["playerBoard"]),
+                                         (strategy.NULL_ACTION,), replies)[0]
+        card, position = rng.choice(replies) if game % 4 == 0 else replies[alone.index(min(alone))]
+        function_history.append({"card": card, "position": position, "context": context})
 
     observations = strategy.empty_observations()
     for entry in number_history:
         strategy.record_number_sequence(observations, entry["player"], entry["cpu"])
-    for card, position in function_history:
-        strategy.record_function_action(observations, card, position)
+    for entry in function_history:
+        strategy.record_function_action(
+            observations, entry["card"], entry["position"], context=snake_context(entry["context"]),
+        )
 
     def remaining(board):
         return [card for card in strategy.NUMBER_CARDS if card not in board]

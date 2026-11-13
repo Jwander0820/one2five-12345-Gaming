@@ -86,12 +86,18 @@ EXPERT_MODEL: dict[str, float] = {
     "edge_fast_rate": 0.4,
     "trust_full_edge": 0.5,
     "trust_min_samples": 8.0,
+    "function_trust_min_samples": 4.0,
+    "function_sharpness": 0.35,
+    "function_prior": 2.0,
 }
 NUMBER_EXPERTS = ("position", "recent", "after_own", "after_cpu", "reaction")
+FUNCTION_EXPERTS = ("habit", "naive", "tactical")
 REACTION_OUTCOMES = ("w", "d", "l")
 RANK_CLASSES = ("low", "mid", "high")
 
 FUNCTION_RESERVE_VALUE = {"J": 0.8, "Q": 0.8, "K": 1.2, "JK": 1.8}
+# Resolves as "no card played": how a board looks to someone ignoring the reply.
+NULL_ACTION = ("", 0)
 
 
 def round_payoff(cpu_card: int, player_card: int) -> int:
@@ -172,6 +178,11 @@ def _empty_number_model() -> dict[str, Any]:
     }
 
 
+def _empty_function_experts() -> dict[str, Any]:
+    return {"scores": {name: 0.0 for name in FUNCTION_EXPERTS},
+            "edge": 0.0, "samples": 0.0, "edge_fast": 0.0}
+
+
 def empty_observations() -> dict[str, Any]:
     return {
         "completed_sequences": 0,
@@ -180,6 +191,7 @@ def empty_observations() -> dict[str, Any]:
         "function_counts": _empty_function_counts(),
         "function_contexts": {},
         "function_tactics": {"samples": 0.0, "advantage": 0.0},
+        "function_experts": _empty_function_experts(),
     }
 
 
@@ -665,52 +677,141 @@ def _function_diffs(cpu_board, player_board, cpu_actions, player_actions):
     ) for row in _function_slots(cpu_actions, player_actions))
 
 
+def _action_share(cards: Sequence[str], action: tuple[str, int]) -> float:
+    """Chance of an action when a card, then one of its positions, is drawn evenly."""
+    return 1.0 / (len(cards) * (1 if action[0] == "JK" else 5))
+
+
 def _function_model(cpu_cards, player_cards, observations):
+    """Everything about the player's function play that does not depend on the board.
+
+    The reply prediction mixes three experts, weighted by how well each has
+    explained this player so far: the habit for this hand, a naive pick of the
+    best own card for the board as it lies, and a tactical pick that also
+    weighs the CPU replies.  The last two are evaluated per board.
+    """
     actions = _function_actions(cpu_cards)
     replies = _function_actions(player_cards)
-    predicted = predict_function_distribution(player_cards, "expert", observations)
-    prediction = tuple(sum(p for (card, position), p in predicted.items()
-                           if card == reply[0] and (card == "JK" or position == reply[1]))
-                       for reply in replies)
     if not actions or not replies:
         raise ValueError("Both sides need at least one function card")
-    return actions, replies, prediction, opponent_counter_weight(observations)
+    hand = [card for card in FUNCTION_CARDS if card in player_cards]
+    uniform = [_action_share(hand, reply) for reply in replies]
+    joint = (observations or {}).get("function_contexts", {}).get("|".join(hand), {})
+    counts = []
+    total = EXPERT_MODEL["function_prior"]
+    for card, position in replies:
+        count = 0.0
+        for slot in (range(1, 6) if card == "JK" else (position,)):
+            count += float(joint.get(f"{card}:{slot}", 0.0))
+        counts.append(count)
+        total += count
+    habit = [(count + EXPERT_MODEL["function_prior"] * share) / total
+             for count, share in zip(counts, uniform)]
+    stored = (observations or {}).get("function_experts") or {}
+    scores = stored.get("scores", {})
+    hedge = [math.exp(max(-50.0, min(50.0, float(scores.get(name, 0.0))))) for name in FUNCTION_EXPERTS]
+    trust = _trust(stored, EXPERT_MODEL["function_trust_min_samples"])
+    # A well-predicted player is countered; an unread tactical one is defended against.
+    weight = opponent_counter_weight(observations) * (1.0 - trust)
+    cpu_uniform = [_action_share(cpu_cards, action) for action in actions]
+    return actions, replies, uniform, habit, hedge, weight, cpu_uniform
 
 
-def _function_utilities(diffs, actions, cpu_cards, match):
-    """Match-aware CPU utility of every (action, reply) cell.
+def _trust(state: Mapping[str, Any], min_samples: float) -> float:
+    """Share of a decision handed to exploitation: earned slowly, lost quickly."""
+    samples = float(state.get("samples", 0.0))
+    if samples <= 0:
+        return 0.0
+    level = min(float(state.get("edge", 0.0)) / samples, float(state.get("edge_fast", 0.0)))
+    return (float(_profile("expert")["exploit_cap"])
+            * max(0.0, min(1.0, level / EXPERT_MODEL["trust_full_edge"]))
+            * min(1.0, samples / min_samples))
+
+
+def _match_stake(match):
+    """Map a round's small-point difference to (CPU utility, match finished)."""
+    cpu_major, player_major, major_round, minor_lead = match
+    scale = EXPERT_MODEL["match_equity_scale"]
+    stakes: dict[int, tuple[float, bool]] = {}
+
+    def stake(diff):
+        if diff not in stakes:
+            finished, equity = _match_after(
+                cpu_major, player_major, major_round, minor_lead + diff, (diff > 0) - (diff < 0),
+            )
+            stakes[diff] = (scale * equity + diff, finished)
+        return stakes[diff]
+
+    return stake
+
+
+def _function_utilities(diffs, actions, cpu_cards, match, stake=None):
+    """Match-aware CPU utility of every (action, reply) cell, with and without reserve.
 
     A round is worth what it changes in match equity: losing at the player
     match point ends everything, a drawn round can already win the match, and
     reserve cost only applies while later rounds still exist.
     """
-    cpu_major, player_major, major_round, minor_lead = match
-    scale = EXPERT_MODEL["match_equity_scale"]
+    stake = stake or _match_stake(match)
     reserve_weight = float(_profile("expert")["reserve_weight"]) if len(cpu_cards) > 1 else 0.0
-    stakes: dict[int, tuple[float, bool]] = {}
     utilities = []
+    bases = []
     for action, row in zip(actions, diffs):
-        reserve = reserve_weight * FUNCTION_RESERVE_VALUE[action[0]]
+        reserve = reserve_weight * FUNCTION_RESERVE_VALUE.get(action[0], 0.0)
         outcomes = []
+        plain = []
         for diff in row:
-            if diff not in stakes:
-                finished, equity = _match_after(
-                    cpu_major, player_major, major_round, minor_lead + diff,
-                    (diff > 0) - (diff < 0),
-                )
-                stakes[diff] = (scale * equity + diff, finished)
-            base, finished = stakes[diff]
+            base, finished = stake(diff)
+            plain.append(base)
             outcomes.append(base if finished else base - reserve)
         utilities.append(outcomes)
-    return utilities
+        bases.append(plain)
+    return utilities, bases
+
+
+def _soft_choice(values):
+    """Sharp but not absolute preference for the highest values."""
+    sharpness = EXPERT_MODEL["function_sharpness"]
+    best = max(values)
+    weights = [math.exp(sharpness * (value - best)) for value in values]
+    total = 0.0
+    for weight in weights:
+        total += weight
+    return [weight / total for weight in weights]
+
+
+def _function_predictions(model, cpu_board, player_board, bases, stake):
+    """Return (mixture, per-expert distributions) over the player's replies."""
+    _, replies, uniform, habit, hedge, _, cpu_uniform = model
+    tactical = []
+    for j in range(len(replies)):
+        value = 0.0
+        for share, row in zip(cpu_uniform, bases):
+            value -= share * row[j]
+        tactical.append(value)
+    alone = _function_diffs(tuple(cpu_board), tuple(player_board), (NULL_ACTION,), replies)[0]
+    experts = [habit, _soft_choice([-stake(diff)[0] for diff in alone]), _soft_choice(tactical)]
+    total = 1.0
+    for weight in hedge:
+        total += weight
+    mixture = []
+    for j in range(len(replies)):
+        value = uniform[j]
+        for weight, prediction in zip(hedge, experts):
+            value += weight * prediction[j]
+        mixture.append(value / total)
+    return mixture, experts
 
 
 def _evaluate_functions(cpu_board, player_board, cpu_cards, match, model, prune=True):
-    actions, replies, prediction, weight = model
+    actions, replies, weight = model[0], model[1], model[5]
     diffs = _function_diffs(tuple(cpu_board), tuple(player_board), actions, replies)
+    stake = _match_stake(match)
+    utilities, bases = _function_utilities(diffs, actions, cpu_cards, match, stake)
+    prediction = _function_predictions(model, cpu_board, player_board, bases, stake)[0]
     matrix = []
     guaranteed = []
-    for row, outcomes in zip(diffs, _function_utilities(diffs, actions, cpu_cards, match)):
+    for row, outcomes in zip(diffs, utilities):
         expected = 0.0
         for value, p in zip(outcomes, prediction):
             expected += value * p
@@ -727,6 +828,29 @@ def _evaluate_functions(cpu_board, player_board, cpu_cards, match, model, prune=
             total += p * row[column]
         value = min(value, total)
     return {actions[i]: p for i, p in zip(candidates, probabilities) if p > 0}, value
+
+
+def _score_function_reply(observations, card, position, context):
+    """Charge each function expert, and their mixture, for the reply just seen."""
+    model = _function_model(context["cpu_cards"], context["player_cards"], observations)
+    actions, replies, uniform = model[0], model[1], model[2]
+    match = _match_context(context["cpu_cards"], context.get("cpu_major_score", 0),
+                           context.get("player_major_score", 0), context.get("minor_lead", 0))
+    stake = _match_stake(match)
+    cpu_board, player_board = tuple(context["cpu_board"]), tuple(context["player_board"])
+    diffs = _function_diffs(cpu_board, player_board, actions, replies)
+    bases = _function_utilities(diffs, actions, context["cpu_cards"], match, stake)[1]
+    mixture, experts = _function_predictions(model, cpu_board, player_board, bases, stake)
+    index = replies.index((card, 1 if card == "JK" else position))
+    state = observations.setdefault("function_experts", _empty_function_experts())
+    decay = EXPERT_MODEL["score_decay"]
+    gain = math.log(mixture[index] / uniform[index])
+    for name, prediction in zip(FUNCTION_EXPERTS, experts):
+        state["scores"][name] = (float(state["scores"].get(name, 0.0)) * decay
+                                 + math.log(prediction[index] / uniform[index]))
+    state["edge"] = state["edge"] * decay + gain
+    state["samples"] = state["samples"] * decay + 1.0
+    state["edge_fast"] += EXPERT_MODEL["edge_fast_rate"] * (gain - state["edge_fast"])
 
 
 def expert_function_distribution(
@@ -850,12 +974,7 @@ def _number_predictor(observations, player_history=(), cpu_history=()):
         "edge_fast": float(stored.get("edge_fast", 0.0)),
     }
     _score_sequence(state, observations, tuple(player_history), tuple(cpu_history))
-    trust = 0.0
-    if state["samples"] > 0:
-        level = min(state["edge"] / state["samples"], state["edge_fast"])
-        trust = (float(_profile("expert")["exploit_cap"])
-                 * max(0.0, min(1.0, level / EXPERT_MODEL["trust_full_edge"]))
-                 * min(1.0, state["samples"] / EXPERT_MODEL["trust_min_samples"]))
+    trust = _trust(state, EXPERT_MODEL["trust_min_samples"])
     cache: dict[tuple, dict[int, float]] = {}
 
     def predict(remaining, round_index, prev_player, prev_cpu):
@@ -980,7 +1099,7 @@ def _advanced_number_distribution(cpu_cards, player_cards, round_index, observat
                            context.get("player_major_score", 0), context.get("minor_lead", 0))
     # Numbers are countered as hard as the function phase: a player who has
     # shown no tactical play is assumed to keep drawing from the prediction.
-    share = 1.0 - model[3] * (1.0 - trust)
+    share = 1.0 - opponent_counter_weight(observations) * (1.0 - trust)
     leaves: dict[tuple, float] = {}
     random_state = [planning_seed % (PLANNING_MODULUS - 1) + 1]
 
@@ -1083,9 +1202,10 @@ def record_function_action(
     *, context: Mapping[str, Any] | None = None,
 ) -> None:
     if context is not None:
-        cpu_actions, player_actions, _, _ = _function_model(
-            context["cpu_cards"], context["player_cards"], None
-        )
+        # Score the experts on this reply before any table learns from it.
+        _score_function_reply(observations, card, position, context)
+        cpu_actions = _function_actions(context["cpu_cards"])
+        player_actions = _function_actions(context["player_cards"])
         diffs = _function_diffs(tuple(context["cpu_board"]), tuple(context["player_board"]),
                                 cpu_actions, player_actions)
         cpu_weights = [1.0 / (len(context["cpu_cards"]) * (1 if a[0] == "JK" else 5))
@@ -1135,6 +1255,7 @@ def policy_manifest() -> dict[str, Any]:
         "difficultyProfiles": DIFFICULTY_PROFILES,
         "expertModel": EXPERT_MODEL,
         "numberExperts": list(NUMBER_EXPERTS),
+        "functionExperts": list(FUNCTION_EXPERTS),
         "planningModulus": PLANNING_MODULUS,
         "planningMultiplier": PLANNING_MULTIPLIER,
     }
@@ -1162,6 +1283,7 @@ OPPONENTS: dict[str, tuple[str, str]] = {
     "switching": ("switching", "random"),    # keeps a habit, then replaces it
     "cycle": ("cycle", "habit"),             # rotates through three orders
     "noisy": ("noisy", "random"),            # a habit broken 30% of the time
+    "greedy": ("random", "naive"),           # best own card for the board as it lies
     "reactive": ("reactive", "tactical"),    # counters the previous CPU game
     "exploiter": ("exploiter", "exploiter"), # knows the algorithm and its memory
 }
@@ -1229,14 +1351,17 @@ class _Opponent:
             return self.rng.choice(player_cards), self.rng.randrange(1, 6)
         if self.functions == "habit":
             return player_cards[0], (match[2] - 1) % 4 + 1
-        actions = _function_actions(cpu_cards)
+        # A naive player only pictures its own card; the others weigh CPU replies.
+        actions = (NULL_ACTION,) if self.functions == "naive" else _function_actions(cpu_cards)
         replies = _function_actions(player_cards)
         policy = cpu_policy() if self.functions == "exploiter" and cpu_policy is not None else None
+        if self.functions == "naive":
+            policy = {NULL_ACTION: 1.0}
         weights = [policy.get(action, 0.0) if policy is not None
                    else 1.0 / (len(cpu_cards) * (1 if action[0] == "JK" else 5))
                    for action in actions]
         diffs = _function_diffs(tuple(cpu_board), tuple(player_board), actions, replies)
-        utilities = _function_utilities(diffs, actions, (), match)
+        utilities = _function_utilities(diffs, actions, (), match)[1]
         values = [sum(weight * row[j] for weight, row in zip(weights, utilities))
                   for j in range(len(replies))]
         best = min(values)
@@ -1365,7 +1490,7 @@ def simulate_advanced(
             record_number_sequence(observations, player_board, cpu_board)
             record_function_action(observations, *player_action, context={
                 "cpu_board": cpu_board, "player_board": player_board,
-                "cpu_cards": cpu_functions, "player_cards": player_functions,
+                "cpu_cards": cpu_functions, "player_cards": player_functions, **scores,
             })
             cpu_functions.remove(cpu_action[0])
             player_functions.remove(player_action[0])

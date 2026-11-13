@@ -34,7 +34,7 @@ https://jwander0820.github.io/one2five-12345-Gaming/
 python backend/computer_strategy.py --export frontend/assets/generated
 ```
 
-演算法勝率不透過 UI 判定；可直接用 Python 執行無畫面對局。以下指令會模擬普通／進階模式下的多種對手（隨機、固定習慣、中途換習慣、輪替、帶雜訊的習慣、反制上一局，以及知道演算法的反制對手），並輸出三種難度的 JSON 報告。高階每一步都要解許多小賽局，進階模式每場約 0.2 秒，場數請依時間斟酌：
+演算法勝率不透過 UI 判定；可直接用 Python 執行無畫面對局。以下指令會模擬普通／進階模式下的多種對手（隨機、固定習慣、中途換習慣、輪替、帶雜訊的習慣、看盤面選功能卡、反制上一局，以及知道演算法的反制對手），並輸出三種難度的 JSON 報告。高階每一步都要解許多小賽局，進階模式每場約 0.2 秒，場數請依時間斟酌：
 
 ```powershell
 python backend/computer_strategy.py --simulate 400 --benchmark suite --seed 12345 --report docs/strategy-benchmark.json

@@ -14,6 +14,9 @@
 
   const EXPERT = policy.expertModel;
   const NUMBER_EXPERTS = policy.numberExperts;
+  const FUNCTION_EXPERTS = policy.functionExperts;
+  // Resolves as "no card played": how a board looks to someone ignoring the reply.
+  const NULL_ACTION = { card: "", position: 0 };
   const REACTION_OUTCOMES = ["w", "d", "l"];
   const RANK_CLASSES = ["low", "mid", "high"];
 
@@ -32,6 +35,13 @@
     edgeFast: 0,
   });
 
+  const emptyFunctionExperts = () => ({
+    scores: Object.fromEntries(FUNCTION_EXPERTS.map((name) => [name, 0])),
+    edge: 0,
+    samples: 0,
+    edgeFast: 0,
+  });
+
   const emptyModeObservations = () => ({
     completedSequences: 0,
     numberCounts: Array.from({ length: 5 }, cardRow),
@@ -42,6 +52,7 @@
     },
     functionContexts: {},
     functionTactics: { samples: 0, advantage: 0 },
+    functionExperts: emptyFunctionExperts(),
   });
 
   const emptyStore = () => ({
@@ -92,6 +103,19 @@
       clean.functionTactics = { samples, advantage: Math.max(-samples, Math.min(samples, advantage)) };
     }
     // Stores written before the expert model existed simply start it empty.
+    const copyEvidence = (target, source, names) => {
+      names.forEach((name) => {
+        const value = Number(source.scores?.[name]);
+        if (Number.isFinite(value)) target.scores[name] = value;
+      });
+      for (const name of ["edge", "samples", "edgeFast"]) {
+        const value = Number(source[name]);
+        if (Number.isFinite(value) && (name !== "samples" || value >= 0)) target[name] = value;
+      }
+    };
+    if (candidate.functionExperts && typeof candidate.functionExperts === "object") {
+      copyEvidence(clean.functionExperts, candidate.functionExperts, FUNCTION_EXPERTS);
+    }
     const model = candidate.numberModel;
     if (model && typeof model === "object") {
       const copyCounts = (target, source) => Object.keys(target).forEach((key) => {
@@ -103,14 +127,7 @@
         Object.keys(clean.numberModel[name]).forEach((key) =>
           copyCounts(clean.numberModel[name][key], model[name]?.[key]));
       }
-      NUMBER_EXPERTS.forEach((name) => {
-        const value = Number(model.scores?.[name]);
-        if (Number.isFinite(value)) clean.numberModel.scores[name] = value;
-      });
-      for (const name of ["edge", "samples", "edgeFast"]) {
-        const value = Number(model[name]);
-        if (Number.isFinite(value) && (name !== "samples" || value >= 0)) clean.numberModel[name] = value;
-      }
+      copyEvidence(clean.numberModel, model, NUMBER_EXPERTS);
     }
     return clean;
   };
@@ -521,17 +538,46 @@
     return diffs;
   };
 
+  // Share of a decision handed to exploitation: earned slowly, lost quickly.
+  const trustOf = (state, minSamples) => {
+    if (!state || !(state.samples > 0)) return 0;
+    const level = Math.min(state.edge / state.samples, state.edgeFast);
+    return profileFor("expert").exploit_cap
+      * Math.max(0, Math.min(1, level / EXPERT.trust_full_edge))
+      * Math.min(1, state.samples / minSamples);
+  };
+
+  // Chance of an action when a card, then one of its positions, is drawn evenly.
+  const actionShare = (cards, action) => 1 / (cards.length * (action.card === "JK" ? 1 : 5));
+
+  // Everything about the player's function play that does not depend on the
+  // board. The reply prediction mixes three experts, weighted by how well each
+  // has explained this player: the habit for this hand, a naive pick of the
+  // best own card for the board as it lies, and a tactical pick that also
+  // weighs the CPU replies. The last two are evaluated per board.
   const functionModel = (cpuCards, playerCards, observations) => {
     const actions = functionActions(cpuCards);
     const replies = functionActions(playerCards);
-    const predicted = predictFunctionDistribution({
-      playerCards: FUNCTION_CARDS.filter((card) => playerCards.includes(card)),
-      difficulty: "expert", observations,
+    const hand = FUNCTION_CARDS.filter((card) => playerCards.includes(card));
+    const uniform = replies.map((reply) => actionShare(hand, reply));
+    const joint = observations?.functionContexts?.[hand.join("|")] ?? {};
+    let total = EXPERT.function_prior;
+    const counts = replies.map(({ card, position }) => {
+      let count = 0;
+      for (const slot of card === "JK" ? [1, 2, 3, 4, 5] : [position]) {
+        count += Number(joint[`${card}:${slot}`] ?? 0);
+      }
+      total += count;
+      return count;
     });
-    const prediction = replies.map((reply) => predicted.reduce((sum, { action, probability }) =>
-      sum + (action.card === reply.card && (action.card === "JK" || action.position === reply.position)
-        ? probability : 0), 0));
-    return { actions, replies, prediction, weight: counterWeight(observations) };
+    const habit = counts.map((count, j) => (count + EXPERT.function_prior * uniform[j]) / total);
+    const stored = observations?.functionExperts;
+    const hedge = FUNCTION_EXPERTS.map((name) =>
+      Math.exp(Math.max(-50, Math.min(50, Number(stored?.scores?.[name] ?? 0)))));
+    // A well-predicted player is countered; an unread tactical one is defended against.
+    const weight = counterWeight(observations) * (1 - trustOf(stored, EXPERT.function_trust_min_samples));
+    const cpuUniform = actions.map((action) => actionShare(cpuCards, action));
+    return { actions, replies, uniform, habit, hedge, weight, cpuUniform };
   };
 
   // [match finished, CPU equity in -1..1] once a major round resolves;
@@ -564,25 +610,68 @@
   const matchContext = (cpuCards, cpuMajor = 0, playerMajor = 0, minorLead = 0) =>
     [cpuMajor, playerMajor, Math.min(4, Math.max(1, 5 - cpuCards.length)), minorLead];
 
-  // Match-aware CPU utility of every (action, reply) cell: losing at the
-  // player's match point ends everything, a drawn round can already win the
-  // match, and reserve cost only applies while later rounds still exist.
-  const functionUtilities = (diffs, actions, cpuCards, match) => {
+  // Map a round's small-point difference to [CPU utility, match finished].
+  const matchStake = (match) => {
     const [cpuMajor, playerMajor, majorRound, minorLead] = match;
-    const reserveWeight = cpuCards.length > 1 ? profileFor("expert").reserve_weight : 0;
     const stakes = new Map();
-    return actions.map((action, i) => {
-      const reserve = reserveWeight * policy.functionReserveValue[action.card];
-      return diffs[i].map((diff) => {
-        if (!stakes.has(diff)) {
-          const [finished, equity] = matchAfter(
-            cpuMajor, playerMajor, majorRound, minorLead + diff, Math.sign(diff));
-          stakes.set(diff, [EXPERT.match_equity_scale * equity + diff, finished]);
-        }
-        const [base, finished] = stakes.get(diff);
+    return (diff) => {
+      if (!stakes.has(diff)) {
+        const [finished, equity] = matchAfter(
+          cpuMajor, playerMajor, majorRound, minorLead + diff, Math.sign(diff));
+        stakes.set(diff, [EXPERT.match_equity_scale * equity + diff, finished]);
+      }
+      return stakes.get(diff);
+    };
+  };
+
+  // Match-aware CPU utility of every (action, reply) cell, with and without
+  // reserve: losing at the player's match point ends everything, a drawn round
+  // can already win the match, and reserve cost only applies while later
+  // rounds still exist.
+  const functionUtilities = (diffs, actions, cpuCards, stake) => {
+    const reserveWeight = cpuCards.length > 1 ? profileFor("expert").reserve_weight : 0;
+    const bases = [];
+    const utilities = actions.map((action, i) => {
+      const reserve = reserveWeight * (policy.functionReserveValue[action.card] ?? 0);
+      const plain = [];
+      const outcomes = diffs[i].map((diff) => {
+        const [base, finished] = stake(diff);
+        plain.push(base);
         return finished ? base : base - reserve;
       });
+      bases.push(plain);
+      return outcomes;
     });
+    return { utilities, bases };
+  };
+
+  // Sharp but not absolute preference for the highest values.
+  const softChoice = (values) => {
+    const best = Math.max(...values);
+    const weights = values.map((value) => Math.exp(EXPERT.function_sharpness * (value - best)));
+    let total = 0;
+    for (const weight of weights) total += weight;
+    return weights.map((weight) => weight / total);
+  };
+
+  // { mixture, experts } over the player's replies for this board.
+  const functionPredictions = (model, cpuBoard, playerBoard, bases, stake) => {
+    const { replies, uniform, habit, hedge, cpuUniform } = model;
+    const tactical = replies.map((_, j) => {
+      let value = 0;
+      for (let i = 0; i < bases.length; i += 1) value -= cpuUniform[i] * bases[i][j];
+      return value;
+    });
+    const alone = functionDiffs(cpuBoard, playerBoard, [NULL_ACTION], replies)[0];
+    const experts = [habit, softChoice(alone.map((diff) => -stake(diff)[0])), softChoice(tactical)];
+    let total = 1;
+    for (const weight of hedge) total += weight;
+    const mixture = replies.map((_, j) => {
+      let value = uniform[j];
+      hedge.forEach((weight, k) => { value += weight * experts[k][j]; });
+      return value / total;
+    });
+    return { mixture, experts };
   };
 
   const columnFloor = (probabilities, rows) => {
@@ -596,10 +685,13 @@
   };
 
   const evaluateFunctions = (cpuBoard, playerBoard, cpuCards, match, model, prune = true) => {
-    const { actions, replies, prediction, weight } = model;
+    const { actions, replies, weight } = model;
     const diffs = functionDiffs(cpuBoard, playerBoard, actions, replies);
+    const stake = matchStake(match);
+    const { utilities, bases } = functionUtilities(diffs, actions, cpuCards, stake);
+    const prediction = functionPredictions(model, cpuBoard, playerBoard, bases, stake).mixture;
     const guaranteed = [];
-    const matrix = functionUtilities(diffs, actions, cpuCards, match).map((outcomes, i) => {
+    const matrix = utilities.map((outcomes, i) => {
       let expected = 0;
       outcomes.forEach((value, j) => { expected += value * prediction[j]; });
       guaranteed.push(Math.min(...diffs[i]) > 0);
@@ -708,13 +800,7 @@
       scores: { ...stored.scores }, edge: stored.edge, samples: stored.samples, edgeFast: stored.edgeFast,
     };
     scoreSequence(state, observations, playerHistory, cpuHistory);
-    let trust = 0;
-    if (state.samples > 0) {
-      const level = Math.min(state.edge / state.samples, state.edgeFast);
-      trust = profileFor("expert").exploit_cap
-        * Math.max(0, Math.min(1, level / EXPERT.trust_full_edge))
-        * Math.min(1, state.samples / EXPERT.trust_min_samples);
-    }
+    const trust = trustOf(state, EXPERT.trust_min_samples);
     const cache = new Map();
     const predict = (remaining, roundIndex, prevPlayer, prevCpu) => {
       const key = `${remaining.join("")}|${roundIndex}|${prevPlayer}|${prevCpu}`;
@@ -824,7 +910,7 @@
     const match = matchContext(context.cpuCards, context.cpuMajorScore, context.playerMajorScore, context.minorLead);
     // Numbers are countered as hard as the function phase: a player who has
     // shown no tactical play is assumed to keep drawing from the prediction.
-    const share = 1 - model.weight * (1 - trust);
+    const share = 1 - counterWeight(observations) * (1 - trust);
     const leaves = new Map();
     let randomState = planningSeed % (policy.planningModulus - 1) + 1;
 
@@ -926,10 +1012,36 @@
     saveStore();
   };
 
+  // Charge each function expert, and their mixture, for the reply just seen.
+  const scoreFunctionReply = (observations, card, position, context) => {
+    const model = functionModel(context.cpuCards, context.playerCards, observations);
+    const { actions, replies, uniform } = model;
+    const stake = matchStake(matchContext(context.cpuCards, context.cpuMajorScore ?? 0,
+      context.playerMajorScore ?? 0, context.minorLead ?? 0));
+    const diffs = functionDiffs(context.cpuBoard, context.playerBoard, actions, replies);
+    const { bases } = functionUtilities(diffs, actions, context.cpuCards, stake);
+    const { mixture, experts } = functionPredictions(model, context.cpuBoard, context.playerBoard, bases, stake);
+    const index = replies.findIndex((reply) => reply.card === card
+      && reply.position === (card === "JK" ? 1 : position));
+    if (index < 0) return;
+    const state = observations.functionExperts;
+    const decay = EXPERT.score_decay;
+    const gain = Math.log(mixture[index] / uniform[index]);
+    FUNCTION_EXPERTS.forEach((name, k) => {
+      state.scores[name] = Number(state.scores[name] ?? 0) * decay + Math.log(experts[k][index] / uniform[index]);
+    });
+    state.edge = state.edge * decay + gain;
+    state.samples = state.samples * decay + 1;
+    state.edgeFast += EXPERT.edge_fast_rate * (gain - state.edgeFast);
+  };
+
   const recordFunctionAction = (mode, card, position, context = null) => {
     const observations = observationStore.modes[mode] ?? observationStore.modes.advanced;
     if (context) {
-      const { actions, replies } = functionModel(context.cpuCards, context.playerCards, null);
+      // Score the experts on this reply before any table learns from it.
+      scoreFunctionReply(observations, card, position, context);
+      const actions = functionActions(context.cpuCards);
+      const replies = functionActions(context.playerCards);
       const diffs = functionDiffs(context.cpuBoard, context.playerBoard, actions, replies);
       const cpuWeights = actions.map((action) => 1 / (context.cpuCards.length * (action.card === "JK" ? 1 : 5)));
       const values = replies.map((_, j) => diffs.reduce((sum, row, i) => sum + cpuWeights[i]

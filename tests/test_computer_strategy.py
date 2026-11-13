@@ -264,8 +264,15 @@ class TestComputerStrategy(unittest.TestCase):
         observations = strategy.empty_observations()
         for entry in fixtures["numberHistory"]:
             strategy.record_number_sequence(observations, entry["player"], entry["cpu"])
-        for card, position in fixtures["functionHistory"]:
-            strategy.record_function_action(observations, card, position)
+        for entry in fixtures["functionHistory"]:
+            context = entry["context"]
+            strategy.record_function_action(observations, entry["card"], entry["position"], context={
+                "cpu_board": context["cpuBoard"], "player_board": context["playerBoard"],
+                "cpu_cards": context["cpuCards"], "player_cards": context["playerCards"],
+                "cpu_major_score": context["cpuMajorScore"],
+                "player_major_score": context["playerMajorScore"],
+                "minor_lead": context["minorLead"],
+            })
 
         def check(actual, expected, label):
             self.assertEqual(set(actual), set(expected), label)
@@ -371,6 +378,90 @@ class TestComputerStrategy(unittest.TestCase):
         self.assertAlmostEqual(sum(first.values()), 1)
         self.assertAlmostEqual(sum(later.values()), 1)
 
+    def test_expert_reads_the_board_to_predict_function_replies(self):
+        # This player has no card or position habit: it always plays whatever
+        # is best for the board as it lies, which differs from board to board.
+        rng = random.Random(8)
+        observations = strategy.empty_observations()
+        cards = list(strategy.FUNCTION_CARDS)
+        replies = strategy._function_actions(cards)
+
+        def greedy(cpu_board, player_board):
+            alone = strategy._function_diffs(tuple(cpu_board), tuple(player_board),
+                                             (strategy.NULL_ACTION,), replies)[0]
+            return replies[alone.index(min(alone))]
+
+        def predicted(cpu_board, player_board):
+            model = strategy._function_model(cards, cards, observations)
+            match = strategy._match_context(cards)
+            stake = strategy._match_stake(match)
+            diffs = strategy._function_diffs(tuple(cpu_board), tuple(player_board), model[0], replies)
+            bases = strategy._function_utilities(diffs, model[0], cards, match, stake)[1]
+            mixture = strategy._function_predictions(model, cpu_board, player_board, bases, stake)[0]
+            # Several replies can tie for best; the prediction should cover them.
+            alone = strategy._function_diffs(tuple(cpu_board), tuple(player_board),
+                                             (strategy.NULL_ACTION,), replies)[0]
+            return sum(p for p, diff in zip(mixture, alone) if diff == min(alone))
+
+        fresh = [rng.sample(strategy.NUMBER_CARDS, 5) for _ in range(2)]
+        before = predicted(*fresh)
+        weight_before = strategy._function_model(cards, cards, observations)[5]
+        for _ in range(12):
+            cpu_board, player_board = (rng.sample(strategy.NUMBER_CARDS, 5) for _ in range(2))
+            strategy.record_function_action(observations, *greedy(cpu_board, player_board), context={
+                "cpu_board": cpu_board, "player_board": player_board,
+                "cpu_cards": cards, "player_cards": cards,
+            })
+        # On a board never seen before, the reply is now expected...
+        self.assertGreater(predicted(*fresh), before + 0.1)
+        hedge = dict(zip(strategy.FUNCTION_EXPERTS, strategy._function_model(cards, cards, observations)[4]))
+        self.assertGreater(hedge["naive"], 5.0)
+        self.assertGreater(hedge["naive"], hedge["habit"])
+        # ...and the CPU leans on that prediction instead of defending blindly.
+        self.assertLess(strategy._function_model(cards, cards, observations)[5], weight_before / 2)
+
+    def test_function_trust_is_withdrawn_when_predictions_fail(self):
+        rng = random.Random(21)
+        observations = strategy.empty_observations()
+        cards = list(strategy.FUNCTION_CARDS)
+        replies = strategy._function_actions(cards)
+
+        def record(pick):
+            cpu_board, player_board = (rng.sample(strategy.NUMBER_CARDS, 5) for _ in range(2))
+            alone = strategy._function_diffs(tuple(cpu_board), tuple(player_board),
+                                             (strategy.NULL_ACTION,), replies)[0]
+            reply = replies[alone.index(pick(alone))]
+            strategy.record_function_action(observations, *reply, context={
+                "cpu_board": cpu_board, "player_board": player_board,
+                "cpu_cards": cards, "player_cards": cards,
+            })
+
+        for _ in range(12):
+            record(min)
+        trusted = strategy._trust(observations["function_experts"], 4.0)
+        # The same player now picks the worst card for the board every time.
+        for _ in range(3):
+            record(max)
+        self.assertGreater(trusted, 0.4)
+        self.assertEqual(strategy._trust(observations["function_experts"], 4.0), 0.0)
+
+    def test_legacy_observations_without_function_experts_still_work(self):
+        observations = {"function_contexts": {}, "function_tactics": {"samples": 0.0, "advantage": 0.0}}
+        cards = list(strategy.FUNCTION_CARDS)
+        context = {"cpu_board": [1, 2, 3, 4, 5], "player_board": [5, 4, 3, 2, 1],
+                   "cpu_cards": cards, "player_cards": cards}
+        strategy.record_function_action(observations, "K", 2, context=context)
+        self.assertEqual(observations["function_experts"]["samples"], 1.0)
+        distribution = strategy.expert_function_distribution(
+            context["cpu_board"], context["player_board"], cards, cards, observations=observations,
+        )
+        self.assertAlmostEqual(sum(distribution.values()), 1.0)
+
+    def test_advanced_expert_counters_board_reading_players(self):
+        # The most human-like opponent: random numbers, best own card for the board.
+        result = strategy.simulate_advanced(100, "expert", 4242, "greedy")
+        self.assertGreater(result["cpuWinRate"], 0.80, result)
+
     def test_export_manifest_matches_profiles(self):
         manifest = strategy.policy_manifest()
         self.assertEqual(manifest["schemaVersion"], strategy.SCHEMA_VERSION)
@@ -433,7 +524,8 @@ class TestComputerStrategy(unittest.TestCase):
         shared = {
             "basicRandom", "basicHabit", "basicSwitching", "basicCycle", "basicNoisy",
             "basicReactive", "advancedRandom", "advancedHabit", "advancedFixedNumbers",
-            "advancedSwitching", "advancedCycle", "advancedNoisy", "advancedReactive",
+            "advancedSwitching", "advancedCycle", "advancedNoisy", "advancedGreedy",
+            "advancedReactive",
         }
         for difficulty in strategy.DIFFICULTY_PROFILES:
             expected = shared | ({"basicExploiter", "advancedExploiter"} if difficulty == "expert" else set())

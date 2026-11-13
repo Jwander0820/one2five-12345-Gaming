@@ -1222,6 +1222,12 @@ const settleAdvancedMajorRound = () => {
   renderOutcomeRow(cpuBoard, playerBoard);
   renderEffectPanel({ logs, beforeCpuBoard, beforePlayerBoard, afterCpuBoard: cpuBoard, afterPlayerBoard: playerBoard });
 
+  // The strategy scores this reply against the match situation it was chosen in.
+  const scoresBefore = {
+    cpuMajorScore: state.advanced.majorScore.cpu,
+    playerMajorScore: state.advanced.majorScore.player,
+    minorLead: state.advanced.minorScore.cpu - state.advanced.minorScore.player,
+  };
   const { playerWins, cpuWins, draws } = countBoardResult(cpuBoard, playerBoard);
   state.advanced.minorScore.player += playerWins;
   state.advanced.minorScore.cpu += cpuWins;
@@ -1238,6 +1244,7 @@ const settleAdvancedMajorRound = () => {
       playerBoard: state.playerHistory,
       cpuCards: state.advanced.cpuCards,
       playerCards: state.advanced.playerCards,
+      ...scoresBefore,
     });
     updateObservationStatus();
   }

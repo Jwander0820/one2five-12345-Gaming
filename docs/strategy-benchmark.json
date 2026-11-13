@@ -99,6 +99,14 @@
         "cpuWinRate": 0.515,
         "cpuScoreRate": 0.52125
       },
+      "advancedGreedy": {
+        "games": 400,
+        "cpuWins": 114,
+        "playerWins": 277,
+        "draws": 9,
+        "cpuWinRate": 0.285,
+        "cpuScoreRate": 0.29625
+      },
       "advancedReactive": {
         "games": 400,
         "cpuWins": 75,
@@ -205,6 +213,14 @@
         "cpuWinRate": 0.5125,
         "cpuScoreRate": 0.5225
       },
+      "advancedGreedy": {
+        "games": 400,
+        "cpuWins": 117,
+        "playerWins": 278,
+        "draws": 5,
+        "cpuWinRate": 0.2925,
+        "cpuScoreRate": 0.29875
+      },
       "advancedReactive": {
         "games": 400,
         "cpuWins": 85,
@@ -273,11 +289,11 @@
       },
       "advancedRandom": {
         "games": 400,
-        "cpuWins": 334,
-        "playerWins": 62,
-        "draws": 4,
-        "cpuWinRate": 0.835,
-        "cpuScoreRate": 0.84
+        "cpuWins": 339,
+        "playerWins": 59,
+        "draws": 2,
+        "cpuWinRate": 0.8475,
+        "cpuScoreRate": 0.85
       },
       "advancedHabit": {
         "games": 400,
@@ -289,19 +305,19 @@
       },
       "advancedFixedNumbers": {
         "games": 400,
-        "cpuWins": 370,
-        "playerWins": 30,
+        "cpuWins": 377,
+        "playerWins": 23,
         "draws": 0,
-        "cpuWinRate": 0.925,
-        "cpuScoreRate": 0.925
+        "cpuWinRate": 0.9425,
+        "cpuScoreRate": 0.9425
       },
       "advancedSwitching": {
         "games": 400,
-        "cpuWins": 375,
-        "playerWins": 25,
-        "draws": 0,
-        "cpuWinRate": 0.9375,
-        "cpuScoreRate": 0.9375
+        "cpuWins": 371,
+        "playerWins": 28,
+        "draws": 1,
+        "cpuWinRate": 0.9275,
+        "cpuScoreRate": 0.92875
       },
       "advancedCycle": {
         "games": 400,
@@ -313,27 +329,35 @@
       },
       "advancedNoisy": {
         "games": 400,
-        "cpuWins": 374,
-        "playerWins": 26,
+        "cpuWins": 372,
+        "playerWins": 25,
+        "draws": 3,
+        "cpuWinRate": 0.93,
+        "cpuScoreRate": 0.93375
+      },
+      "advancedGreedy": {
+        "games": 400,
+        "cpuWins": 379,
+        "playerWins": 21,
         "draws": 0,
-        "cpuWinRate": 0.935,
-        "cpuScoreRate": 0.935
+        "cpuWinRate": 0.9475,
+        "cpuScoreRate": 0.9475
       },
       "advancedReactive": {
         "games": 400,
-        "cpuWins": 223,
-        "playerWins": 172,
-        "draws": 5,
-        "cpuWinRate": 0.5575,
-        "cpuScoreRate": 0.56375
+        "cpuWins": 384,
+        "playerWins": 16,
+        "draws": 0,
+        "cpuWinRate": 0.96,
+        "cpuScoreRate": 0.96
       },
       "advancedExploiter": {
         "games": 400,
-        "cpuWins": 173,
-        "playerWins": 225,
+        "cpuWins": 155,
+        "playerWins": 243,
         "draws": 2,
-        "cpuWinRate": 0.4325,
-        "cpuScoreRate": 0.435
+        "cpuWinRate": 0.3875,
+        "cpuScoreRate": 0.39
       }
     }
   }
