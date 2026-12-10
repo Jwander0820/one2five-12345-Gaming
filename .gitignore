@@ -5,9 +5,13 @@
 *.avi
 *.mp4
 *.jpg
+!frontend/assets/table-felt.jpg
+!frontend/assets/dealers/**/*.jpg
+!docs/character-sheets/*.jpg
 *.jpeg
 *.png
 !frontend/assets/cards/*.png
+!frontend/assets/dealers/**/*.png
 *.bmp
 *.tif
 *.tiff

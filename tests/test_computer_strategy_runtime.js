@@ -17,6 +17,13 @@ assert.equal(global.ComputerStrategy.available, true);
 assert.equal(global.ComputerStrategy.roundPayoff(1, 5), 1);
 assert.equal(global.ComputerStrategy.roundPayoff(5, 1), -1);
 
+const { advancedMatchWinner } = global.ComputerStrategy;
+assert.equal(advancedMatchWinner(0, 2, 2, 1), -1);
+assert.equal(advancedMatchWinner(1, 0, 3, -3), 1);
+assert.equal(advancedMatchWinner(1, 1, 3, 2), null);
+assert.equal(advancedMatchWinner(1, 1, 4, 2), 1);
+assert.equal(advancedMatchWinner(1, 1, 4, 0), 0);
+
 const chosen = global.ComputerStrategy.chooseNumberCard(
   {
     cpuRemaining: [1, 3, 5],

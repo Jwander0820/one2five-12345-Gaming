@@ -1,0 +1,407 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#08251f" />
+  <meta name="description" content="夜幕五號館｜1-2-3-4-5 通關模式：挑戰三位神祕賭館莊家，在經典深綠弧形牌桌展開數字與功能卡的心理博弈。" />
+  <title>夜幕五號館｜1・2・3・4・5 通關模式</title>
+  <link rel="icon" href="./assets/game-12345-icon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="./challenge.css" />
+  <script src="./assets/generated/computer-strategy-policy.js" defer></script>
+  <script src="./computer_strategy.js" defer></script>
+  <script src="./playing-cards.js" defer></script>
+  <script src="./challenge-dealers.js" defer></script>
+  <script src="./challenge.js" defer></script>
+</head>
+<body>
+  <!-- Shared flat-ink SVG symbols: brass scoreboard crests & verdict icons -->
+  <svg class="sprite-defs" aria-hidden="true" focusable="false">
+    <defs>
+      <!-- Scoreboard brass crests (Four-Suit parlor motifs: ♦ Diamond / ♣ Club Monocle / ♠ Spade × Scale, no demon horns) -->
+      <symbol id="crest-diamond" viewBox="0 0 80 36">
+        <path d="M6 34 C18 28, 28 18, 40 6 C52 18, 62 28, 74 34 Z" fill="#462819" stroke="#d9b66c" stroke-width="2.2" stroke-linejoin="round" />
+        <polygon points="40,10 49,21 40,32 31,21" fill="#e11d48" stroke="#e8cf90" stroke-width="2" stroke-linejoin="round" />
+        <polygon points="40,10 44,21 40,32 36,21" fill="#ff758f" opacity="0.45" />
+      </symbol>
+
+      <symbol id="crest-monocle" viewBox="0 0 80 36">
+        <path d="M6 34 C18 28, 28 18, 40 6 C52 18, 62 28, 74 34 Z" fill="#2e1d3d" stroke="#d9b66c" stroke-width="2.2" stroke-linejoin="round" />
+        <!-- Gothic three-leaf Club (♣) amethyst monocle emblem -->
+        <circle cx="40" cy="16" r="4.6" fill="#a855f7" stroke="#e8cf90" stroke-width="1.8" />
+        <circle cx="34.5" cy="22.5" r="4.5" fill="#a855f7" stroke="#e8cf90" stroke-width="1.8" />
+        <circle cx="45.5" cy="22.5" r="4.5" fill="#a855f7" stroke="#e8cf90" stroke-width="1.8" />
+        <path d="M40 23 L37.2 31 H42.8 Z" fill="#e8cf90" stroke="#18110c" stroke-width="1.2" stroke-linejoin="round" />
+        <circle cx="40" cy="20.2" r="2.2" fill="#f3e8ff" />
+      </symbol>
+
+      <symbol id="crest-scale" viewBox="0 0 80 36">
+        <path d="M6 34 C18 28, 28 18, 40 6 C52 18, 62 28, 74 34 Z" fill="#142327" stroke="#d9b66c" stroke-width="2.2" stroke-linejoin="round" />
+        <!-- Balance Scale anchored on a Gothic Spade (♠) centerpiece -->
+        <path d="M24 16 H56 M24 16 L19.5 24 H28.5 Z M56 16 L51.5 24 H60.5 Z" fill="none" stroke="#e8cf90" stroke-width="1.9" stroke-linejoin="round" />
+        <path d="M40 10 C35 16, 32 19, 32 22.5 C32 25.2, 34.4 26.8, 37.2 26.2 C38.2 26, 39 25.5, 39.4 24.8 L37.5 31 H42.5 L40.6 24.8 C41 25.5, 41.8 26, 42.8 26.2 C45.6 26.8, 48 25.2, 48 22.5 C48 19, 45 16, 40 10 Z" fill="#182226" stroke="#e8cf90" stroke-width="1.7" stroke-linejoin="round" />
+        <polygon points="40,16.5 42.4,20.5 40,24 37.6,20.5" fill="#2dd4bf" />
+      </symbol>
+
+      <!-- Crisp lane verdict glyphs -->
+      <symbol id="icon-win" viewBox="0 0 24 24">
+        <path d="M3 17 L5 7 L10 12 L12 5 L14 12 L19 7 L21 17 Z" fill="currentColor" stroke="#18120a" stroke-width="1.4" stroke-linejoin="round" />
+      </symbol>
+      <symbol id="icon-loss" viewBox="0 0 24 24">
+        <path d="M6 6 L18 18 M18 6 L6 18" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" />
+      </symbol>
+      <symbol id="icon-tie" viewBox="0 0 24 24">
+        <path d="M6 9 H18 M6 15 H18" stroke="currentColor" stroke-width="3" stroke-linecap="round" />
+      </symbol>
+    </defs>
+  </svg>
+
+  <!-- ==================== VIEW 1: 3-STAGE PARLOR LOBBY ==================== -->
+  <section class="lobby" id="lobby" aria-labelledby="lobby-title">
+    <header class="lobby-header">
+      <a class="hud-pill" href="./index.html">
+        <span aria-hidden="true">‹</span> 基礎對戰
+      </a>
+
+      <div class="lobby-brand">
+        <p class="lobby-kicker">THE FIFTH PARLOR · 三關制心理博弈</p>
+        <h1 id="lobby-title">夜幕五號館</h1>
+      </div>
+
+      <div class="lobby-tools">
+        <button class="hud-pill" id="free-play-toggle" type="button" aria-pressed="false" title="切換自由選關或依序解鎖">
+          自由挑關：<strong id="free-play-state">關</strong>
+        </button>
+        <button class="hud-circle" type="button" data-open-rules aria-label="開啟遊戲規則">?</button>
+      </div>
+    </header>
+
+    <div class="lobby-banner" id="lobby-banner" hidden>
+      <span class="lobby-banner-seal" aria-hidden="true">制霸</span>
+      <div>
+        <strong>五號館全關卡制霸</strong>
+        <p>你已擊敗三位神祕莊家，現在可隨時重溫任意包廂，或等待日後「裏關二階段」開啟。</p>
+      </div>
+    </div>
+
+    <ol class="stage-grid" id="stage-grid" aria-label="通關關卡列表"></ol>
+
+    <footer class="lobby-footer">
+      <p>每關採進階規則（1–5 數字牌＋J/Q/K/JOKER 功能卡，先贏兩大局通關）。進度僅保存在此瀏覽器。</p>
+      <button class="lobby-reset" id="reset-progress-btn" type="button">重設通關紀錄</button>
+    </footer>
+  </section>
+
+  <!-- ==================== VIEW 2: LIVE TABLETOP ARENA ==================== -->
+  <main class="arena" id="arena" hidden>
+    <!-- Layer 0: Atmospheric gothic parlor room backdrop -->
+    <div class="room-layer" aria-hidden="true">
+      <img class="room-bg" id="room-bg" src="./assets/dealers/tiko/room.jpg" alt="" width="1600" height="900" fetchpriority="high" />
+      <div class="room-vignette"></div>
+      <div class="room-spotlight"></div>
+    </div>
+
+    <!-- Top Diegetic HUD Bar -->
+    <header class="hud-top">
+      <div class="hud-left">
+        <div class="stage-ribbon" id="stage-ribbon">
+          <span class="stage-ribbon-code" id="hud-stage">STAGE 01</span>
+          <span class="stage-ribbon-sep" aria-hidden="true">·</span>
+          <strong class="stage-ribbon-name" id="hud-dealer-name">緹可</strong>
+          <span class="stage-ribbon-diff" id="hud-diff">輕鬆</span>
+        </div>
+        <button class="hud-circle" type="button" data-open-rules aria-label="查看對戰規則">?</button>
+      </div>
+
+      <div class="hud-right">
+        <button class="hud-pill" id="back-to-lobby" type="button">
+          <span aria-hidden="true">‹</span> 選關大廳
+        </button>
+      </div>
+    </header>
+
+    <!-- Layer 1 & 2: Dealer Stage + Hidden Swaying Tail + Manga VFX + Speech Bubble -->
+    <section class="dealer-stage" id="dealer" data-mood="neutral" aria-label="對手莊家">
+      <figure class="dealer-figure">
+        <!-- Independent illustrated hidden devil tail anchored directly inside the dealer's coordinate frame so it never detaches across aspect ratios -->
+        <div class="tail-anchor" id="tail-anchor" data-side="left" aria-hidden="true">
+          <img
+            class="dealer-tail"
+            id="dealer-tail"
+            src="./assets/dealers/tiko/tail.png"
+            alt=""
+            width="540"
+            height="560"
+          />
+        </div>
+
+        <div class="dealer-body">
+          <img
+            class="dealer-art"
+            id="dealer-art"
+            src="./assets/dealers/tiko/neutral.png"
+            alt="緹可"
+            width="1040"
+            height="820"
+            fetchpriority="high"
+          />
+        </div>
+
+        <!-- Dynamic comic emotion stamps (?, !, sweat, anger vein, glint) -->
+        <div class="dealer-vfx" id="dealer-vfx" aria-hidden="true">
+          <span class="vfx-mark vfx-q-left">?</span>
+          <span class="vfx-mark vfx-q-right">?</span>
+          <span class="vfx-mark vfx-bang">!</span>
+          <svg class="vfx-svg vfx-sweat" viewBox="0 0 28 36">
+            <path d="M14 3 C14 3 4 17 4 24 A10 10 0 0 0 24 24 C24 17 14 3 14 3 Z" fill="#dff6ff" stroke="#130e17" stroke-width="3" stroke-linejoin="round" />
+            <path d="M10 23 A4 4 0 0 0 13 27" fill="none" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round" />
+          </svg>
+          <svg class="vfx-svg vfx-anger" viewBox="0 0 36 36">
+            <path d="M6 14 Q14 14 14 6 M22 6 Q22 14 30 14 M30 22 Q22 22 22 30 M14 30 Q14 22 6 22" fill="none" stroke="#130e17" stroke-width="6.5" stroke-linecap="round" />
+            <path d="M6 14 Q14 14 14 6 M22 6 Q22 14 30 14 M30 22 Q22 22 22 30 M14 30 Q14 22 6 22" fill="none" stroke="#ff4d6d" stroke-width="3" stroke-linecap="round" />
+          </svg>
+          <svg class="vfx-svg vfx-glint" viewBox="0 0 36 36">
+            <path d="M18 2 L22 14 L34 18 L22 22 L18 34 L14 22 L2 18 L14 14 Z" fill="#ffe082" stroke="#130e17" stroke-width="2.6" stroke-linejoin="round" />
+          </svg>
+        </div>
+      </figure>
+
+      <!-- Comic Dialogue Bubble -->
+      <p class="dealer-bubble" id="dealer-line" aria-live="polite"></p>
+    </section>
+
+    <!-- Layer 3: Concave Dual-Arc Classic Green Felt Casino Table + Diegetic Props -->
+    <section class="table-stage" id="table" aria-label="綠色弧形牌桌">
+      <!-- Precision SVG Dual-Arc Mahogany + Brass + Classic Emerald Green Felt Table -->
+      <svg class="table-svg" viewBox="0 0 1440 520" preserveAspectRatio="none" aria-hidden="true">
+        <defs>
+          <pattern id="green-felt-tex" patternUnits="userSpaceOnUse" width="380" height="380">
+            <image href="./assets/table-felt.jpg" width="380" height="380" preserveAspectRatio="xMidYMid slice" />
+          </pattern>
+          <linearGradient id="wood-rail-grad" x1="0%" y1="0%" x2="100%" y2="0%">
+            <stop offset="0%" stop-color="#2c160d" />
+            <stop offset="22%" stop-color="#5d321c" />
+            <stop offset="50%" stop-color="#3c2012" />
+            <stop offset="78%" stop-color="#5d321c" />
+            <stop offset="100%" stop-color="#27120a" />
+          </linearGradient>
+          <radialGradient id="felt-spotlight" cx="50%" cy="32%" r="64%">
+            <stop offset="0%" stop-color="#246854" stop-opacity="0.48" />
+            <stop offset="55%" stop-color="#123b32" stop-opacity="0.22" />
+            <stop offset="100%" stop-color="#051713" stop-opacity="0.72" />
+          </radialGradient>
+        </defs>
+
+        <!-- Drop shadow under wood rim -->
+        <path
+          d="M-30 22 Q720 128 1470 22 L1470 525 Q720 585 -30 525 Z"
+          fill="#07050a"
+          opacity="0.65"
+        />
+
+        <!-- Outer bold comic ink stroke + Mahogany wood rim (dual concave smile arc!) -->
+        <path
+          d="M-24 12 Q720 116 1464 12 L1464 510 Q720 572 -24 510 Z"
+          fill="url(#wood-rail-grad)"
+          stroke="#0e0a12"
+          stroke-width="9"
+        />
+
+        <!-- Crisp graphic highlight along upper wood curve -->
+        <path
+          d="M-16 20 Q720 124 1456 20"
+          fill="none"
+          stroke="#ebd397"
+          stroke-opacity="0.4"
+          stroke-width="2.5"
+        />
+
+        <!-- Classic Emerald Green Felt Surface (base-mode green harmonized with Style B bold ink) -->
+        <path
+          d="M-12 38 Q720 142 1452 38 L1452 486 Q720 546 -12 486 Z"
+          fill="#123b32"
+        />
+        <path
+          d="M-12 38 Q720 142 1452 38 L1452 486 Q720 546 -12 486 Z"
+          fill="url(#green-felt-tex)"
+          opacity="0.6"
+        />
+        <path
+          d="M-12 38 Q720 142 1452 38 L1452 486 Q720 546 -12 486 Z"
+          fill="url(#felt-spotlight)"
+        />
+        <path
+          d="M-12 38 Q720 142 1452 38 L1452 486 Q720 546 -12 486 Z"
+          fill="none"
+          stroke="#0e0a12"
+          stroke-width="6.5"
+        />
+
+        <!-- Classic casino antique brass inner inlay arc line -->
+        <path
+          d="M36 64 Q720 164 1404 64 L1404 456 Q720 512 36 456 Z"
+          fill="none"
+          stroke="#ebd397"
+          stroke-opacity="0.38"
+          stroke-width="2"
+        />
+      </svg>
+
+      <!-- Left Wing Diegetic Prop: Upright J/Q/K/JK Function Card Token Stand -->
+      <aside class="token-stand" aria-label="雙方剩餘功能卡">
+        <div class="token-group token-group-dealer">
+          <span class="token-group-label" id="dealer-stock-label">緹可功能卡</span>
+          <div class="token-row" id="opponent-stock" role="list"></div>
+        </div>
+        <div class="token-group token-group-player">
+          <span class="token-group-label">你的功能卡</span>
+          <div class="token-row" id="player-stock" role="list"></div>
+        </div>
+      </aside>
+
+      <!-- Right Wing Diegetic Prop: Physical Mahogany & Brass Flip Scoreboard -->
+      <aside class="scoreboard" id="scoreboard" aria-label="對局記分板">
+        <svg class="scoreboard-crest" viewBox="0 0 80 36" aria-hidden="true">
+          <use id="scoreboard-crest-use" href="#crest-diamond" />
+        </svg>
+
+        <div class="scoreboard-frame">
+          <span class="score-tube score-tube-dealer" aria-hidden="true"></span>
+
+          <div class="scoreboard-inner">
+            <div class="scoreboard-top">
+              <span class="major-label" id="major-round">第 1 大局</span>
+              <ol class="major-gems" id="major-pips" aria-label="大局戰績"></ol>
+            </div>
+
+            <div class="flip-digits" aria-label="本大局路數比分">
+              <div class="flip-side flip-side-dealer">
+                <span class="flip-who" id="score-dealer-code">TIKO</span>
+                <span class="flip-tile" id="opponent-tally">0</span>
+              </div>
+              <span class="flip-divider" aria-hidden="true"></span>
+              <div class="flip-side flip-side-player">
+                <span class="flip-tile" id="player-tally">0</span>
+                <span class="flip-who">YOU</span>
+              </div>
+            </div>
+
+            <span class="match-point" id="match-point" hidden>賽點</span>
+          </div>
+
+          <span class="score-tube score-tube-player" aria-hidden="true"></span>
+        </div>
+      </aside>
+
+      <!-- Center of Green Felt: 2x5 Duel Lanes -->
+      <div class="board-center">
+        <ol class="lanes" id="lanes" aria-label="五路出牌對戰區"></ol>
+        <p class="turn-status" id="turn-status" role="status">對方已蓋牌，選一張黑桃數字牌</p>
+      </div>
+    </section>
+
+    <!-- Layer 4: First-Person Bottom Hand Dock -->
+    <section class="hand-dock" id="hand-dock" aria-label="玩家操作區">
+      <div class="hand" id="hand" role="group" aria-label="你的數字手牌"></div>
+
+      <div class="function-controls" id="function-controls" hidden>
+        <div class="function-hand" id="function-hand" role="group" aria-label="選擇功能卡"></div>
+        <div class="function-bar">
+          <p class="function-preview" id="function-preview" aria-live="polite"></p>
+          <button class="cta-brass" id="resolve-function" type="button" disabled>發動功能卡</button>
+        </div>
+      </div>
+
+      <div class="round-result" id="round-result" aria-live="polite" hidden>
+        <span class="wax-seal" id="result-seal" aria-hidden="true">勝</span>
+        <div class="round-result-copy">
+          <h2 id="result-title">你拿下第 1 大局</h2>
+          <p id="result-detail"></p>
+        </div>
+        <div class="round-result-actions">
+          <button class="cta-brass" id="advance-match" type="button">開始第 2 大局</button>
+          <button class="cta-ghost" id="result-lobby-btn" type="button" hidden>返回選關</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Opponent Function Card Comic Cut-in -->
+  <div class="cutin" id="cutin" aria-hidden="true" hidden>
+    <div class="cutin-band">
+      <div class="cutin-portrait">
+        <img class="cutin-art" id="cutin-art" src="./assets/dealers/tiko/smug.png" alt="" width="1040" height="820" />
+      </div>
+      <div class="cutin-copy">
+        <p class="cutin-line" id="cutin-line"></p>
+        <p class="cutin-card"><span id="cutin-who">緹可</span>發動<strong id="cutin-card">K</strong></p>
+      </div>
+    </div>
+  </div>
+
+  <!-- Match VS Intro Splash (native modal dialog for proper top-layer & focus handling) -->
+  <dialog class="intro-dialog" id="intro" aria-labelledby="intro-name">
+    <div class="intro-shell">
+      <img class="intro-room" id="intro-room" src="./assets/dealers/tiko/room.jpg" alt="" width="1600" height="900" />
+      <div class="intro-scrim" aria-hidden="true"></div>
+      <div class="intro-portrait" aria-hidden="true">
+        <img class="intro-art" id="intro-art" src="./assets/dealers/tiko/neutral.png" alt="" width="1040" height="820" />
+      </div>
+      <div class="intro-copy">
+        <p class="intro-stage" id="intro-stage">STAGE 01 · 輕鬆</p>
+        <p class="intro-versus" aria-hidden="true">VS</p>
+        <h1 class="intro-name" id="intro-name">緹可</h1>
+        <p class="intro-title" id="intro-title">紅磚牌廊・見習荷官</p>
+        <p class="intro-line" id="intro-line"></p>
+        <p class="intro-meta" id="intro-meta">進階對決｜1–5 數字牌＋功能卡，先贏兩大局通關</p>
+        <div class="intro-actions">
+          <button class="cta-brass intro-start" id="intro-start" type="button" autofocus>入座開局</button>
+          <button class="cta-ghost" id="intro-back" type="button">換個包廂</button>
+        </div>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Native Modal Dialog for Rules (light-dismiss + Esc + focus return) -->
+  <dialog class="rules-dialog" id="rules-dialog" closedby="any" aria-labelledby="rules-title">
+    <div class="rules-head">
+      <h1 id="rules-title">夜幕五號館・對戰規則</h1>
+      <form method="dialog">
+        <button class="rules-close" value="close" aria-label="關閉規則">×</button>
+      </form>
+    </div>
+
+    <div class="rules-body">
+      <h2>1. 五路數字牌（1–5）</h2>
+      <p>雙方各持 <strong>1 到 5</strong> 共五張牌，每路各出一張且不可重複。點數大者勝，但 <strong>1 勝 5</strong>、<strong>2 勝 4</strong>，同數平手。</p>
+      <p class="rules-tip">小提示：點擊手牌或直接拖曳到綠色牌桌上皆可出牌。</p>
+
+      <h2>2. 四張秘儀功能卡（整場各用一次）</h2>
+      <p>五張數字牌全數揭露後，雙方各選一張功能卡並指定牌路 Ⅰ–Ⅴ：</p>
+      <dl class="rules-cards">
+        <div><dt>J</dt><dd>將我方該路牌與<strong>左鄰</strong>交換（最左換至最右）</dd></div>
+        <div><dt>Q</dt><dd>將我方該路牌與<strong>右鄰</strong>交換（最右換至最左）</dd></div>
+        <div><dt>K</dt><dd>將該路牌與<strong>對手同路</strong>牌連同花色互換</dd></div>
+        <div><dt>JOKER</dt><dd>雙方<strong>整排五張牌</strong>完全互換</dd></div>
+      </dl>
+      <p>結算順位：<strong>J／Q → K → JOKER</strong>（同順位時你的卡先發動）。</p>
+
+      <h2>3. 勝負與通關條件</h2>
+      <p>每大局贏得較多路者獲勝，<strong>先贏兩大局</strong>即通關解鎖下一間包廂。三大局平手則加賽第四大局；仍平手時比整場累計勝路數。</p>
+    </div>
+  </dialog>
+
+  <!-- Reusable 5-lane template -->
+  <template id="lane-template">
+    <li class="lane">
+      <span class="lane-index" aria-hidden="true"></span>
+      <span class="played-card played-card-opponent" aria-hidden="true"></span>
+      <span class="lane-verdict" aria-hidden="true"></span>
+      <span class="played-card played-card-player" aria-hidden="true"></span>
+      <span class="function-badge badge-opponent" aria-hidden="true" hidden></span>
+      <span class="function-badge badge-player" aria-hidden="true" hidden></span>
+      <button class="position-target" type="button" aria-pressed="false" hidden></button>
+    </li>
+  </template>
+</body>
+</html>

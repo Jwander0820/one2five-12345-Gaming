@@ -130,51 +130,17 @@ let modalTimer = null;
 
 const infoPanels = [...document.querySelectorAll(".info-panel")];
 const stackedInfoPanels = window.matchMedia("(max-width: 1100px)");
-
-const cardText = (card) => (card === "JK" ? "JOKER" : card);
+const {
+  cardAccessibleName,
+  createPlayingCardImage,
+  functionCardDetails,
+  functionCardLabel: cardText,
+  appendFunctionCardFace,
+} = window.PlayingCards;
 const cardValue = (card) => (typeof card === "object" && card !== null ? card.value : card);
 const cardSource = (card, fallbackSource) =>
   typeof card === "object" && card !== null && card.source ? card.source : fallbackSource;
 const createResolvedCard = (value, source) => ({ value, source, effects: [] });
-
-const cardAccessibleName = (side, value) => {
-  const owner = side === "player" ? "玩家黑桃" : "電腦方塊";
-  const rank = value === 1 ? "A，代表數字 1" : String(value);
-  return `${owner} ${rank}`;
-};
-
-const createPlayingCardImage = (side, value) => {
-  // Inline vectors are ready with the game script, including unrevealed CPU cards.
-  // No per-card download or image decoding is needed when a card is played.
-  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-  svg.setAttribute("class", "playing-card-image");
-  svg.setAttribute("viewBox", "0 0 100 140");
-  svg.setAttribute("width", "100");
-  svg.setAttribute("height", "140");
-  svg.setAttribute("role", "img");
-  svg.setAttribute("aria-label", cardAccessibleName(side, value));
-  svg.setAttribute("focusable", "false");
-
-  const suit = side === "player"
-    ? "M0-12C-3-7-11-3-11 3C-11 9-4 11-1 6C-1 10-3 12-5 14H5C3 12 1 10 1 6C4 11 11 9 11 3C11-3 3-7 0-12Z"
-    : "M0-13 10 0 0 13-10 0Z";
-  const positions = {
-    1: [[50, 70]],
-    2: [[50, 30], [50, 110]],
-    3: [[50, 30], [50, 70], [50, 110]],
-    4: [[32, 30], [68, 30], [32, 110], [68, 110]],
-    5: [[32, 30], [68, 30], [50, 70], [32, 110], [68, 110]],
-  };
-  const color = side === "player" ? "#171a19" : "#d92d20";
-  const rank = value === 1 ? "A" : String(value);
-  // A shared centerline and a rotated copy keep both corners exactly aligned.
-  const corner = `<text class="playing-card-rank" x="12" y="23">${rank}</text><path d="${suit}" transform="translate(12 31) scale(.34)"/>`;
-  const pips = positions[value].map(([x, y]) =>
-    `<path d="${suit}" transform="translate(${x} ${y}) rotate(${y > 70 ? 180 : 0}) scale(${value === 1 ? 1.8 : 1})"/>`
-  ).join("");
-  svg.innerHTML = `<rect width="100" height="140" rx="10" fill="#fffdf8"/><g fill="${color}" aria-hidden="true">${corner}<g transform="rotate(180 50 70)">${corner}</g>${pips}</g>`;
-  return svg;
-};
 
 const renderCardIntoSlot = (slot, side, card) => {
   const value = cardValue(card);
@@ -202,28 +168,6 @@ const renderCardIntoSlot = (slot, side, card) => {
     });
     slot.appendChild(stack);
   }
-};
-
-const functionCardDetails = {
-  J: { caption: "向左交換", path: '<path d="M18 5H8a4 4 0 0 0-4 4v7m0 0 4-4m-4 4-4-4" />' },
-  Q: { caption: "向右交換", path: '<path d="M6 5h10a4 4 0 0 1 4 4v7m0 0-4-4m4 4 4-4" />' },
-  K: { caption: "上下交換", path: '<path d="M8 3 4 7l4 4M4 7h15M16 21l4-4-4-4m4 4H5" />' },
-  JK: { caption: "全盤互換", path: '<path d="M7 5h11l-3-3m3 3-3 3M17 19H6l3 3m-3-3 3-3M4 8v8m16-8v8" />' },
-};
-
-const appendFunctionCardFace = (element, card) => {
-  const details = functionCardDetails[card];
-  const symbol = document.createElement("span");
-  const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-  const caption = document.createElement("span");
-  symbol.className = "func-card-symbol";
-  caption.className = "func-card-caption";
-  symbol.textContent = cardText(card);
-  caption.textContent = details.caption;
-  icon.setAttribute("viewBox", "0 0 24 24");
-  icon.setAttribute("aria-hidden", "true");
-  icon.innerHTML = details.path;
-  element.append(symbol, icon, caption);
 };
 
 const compareCards = (cpu, player) => {

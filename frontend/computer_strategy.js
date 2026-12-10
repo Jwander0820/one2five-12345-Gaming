@@ -580,16 +580,21 @@
     return { actions, replies, uniform, habit, hedge, weight, cpuUniform };
   };
 
-  // [match finished, CPU equity in -1..1] once a major round resolves;
-  // minorLead is the cumulative small-point lead including that round.
+  // CPU win (1), draw (0), player win (-1), or null while the match is in play.
+  const advancedMatchWinner = (cpu, player, majorRound, minorLead) => {
+    if (cpu >= 2 || player >= 2 || (majorRound >= 3 && cpu !== player) || majorRound >= 4) {
+      return Math.sign(cpu - player) || Math.sign(minorLead);
+    }
+    return null;
+  };
+
+  // [match finished, CPU equity in -1..1] once a major round resolves.
   const matchAfter = (cpuMajor, playerMajor, majorRound, minorLead, major) => {
     const cpu = cpuMajor + (major > 0 ? 1 : 0);
     const player = playerMajor + (major < 0 ? 1 : 0);
-    const sign = Math.sign(minorLead);
-    if (cpu >= 2 || player >= 2 || (majorRound >= 3 && cpu !== player) || majorRound >= 4) {
-      return [true, Math.sign(cpu - player) || sign];
-    }
-    return [false, matchEquity(cpu, player, majorRound + 1, sign)];
+    const winner = advancedMatchWinner(cpu, player, majorRound, minorLead);
+    if (winner !== null) return [true, winner];
+    return [false, matchEquity(cpu, player, majorRound + 1, Math.sign(minorLead))];
   };
 
   // Equity before a major round, with a neutral prior for unplayed rounds.
@@ -1104,6 +1109,7 @@
     expertNumberDistribution,
     getOpponentCounterWeight: (mode = "advanced") => counterWeight(observationStore.modes[mode]),
     resolveFunctionActions,
+    advancedMatchWinner,
     roundPayoff,
     recordNumberSequence,
     recordFunctionAction,

@@ -1,0 +1,88 @@
+# 通關模式「夜幕五號館」開發節點與接續指南（Handoff Checkpoint）
+
+> **更新日期**：2026-12-11  
+> **目前階段**：**「四花色統一版 v3」全三關 2K 設定表（♦ 緹可 1 環／♣ 維斯帕 2 環／♠ 莫爾迦 3 環，預留 ♥ 第四關女角）＋ 18 張同步 v3 方案 B 實戰立繪 ＋ 3 組四花色延伸根部精繪惡魔尾（`540×560`）＋ 記分板四花色復古紋章 ＋ 3 間方案 B 粗墨包廂背景**已全部實裝完成並通過實機驗證！
+
+---
+
+## 1. 已鎖定的核心設計決策（後續請勿偏離）
+
+1. **牌桌視覺（承襲基礎模式）**：
+   - 維持基礎模式經典**深綠絨布賭桌**（`#08251f` / `#123b32` / `#1a4b3f` ＋ `frontend/assets/table-felt.jpg`），不改酒紅桌布。
+   - 採用**微笑雙弧線環抱式寬幅綠桌**（SVG 精準繪製胡桃木外框＋黃銅鑲邊＋左右寬廣綠布翼面），中央專心放置 **2×5 對戰牌面**，桌緣正上方不放置橫貫名牌條，讓角色腰部自然落於遠端木框之後。
+2. **場景融入式道具 UI（Diegetic UI）**：
+   - 左上：高對比銳利斜角 `STAGE 01 · 角色名` 關卡色條 ＋ 黃銅圓形 `?` 規則鈕（原生 `<dialog closedby="any">`）。
+   - 綠桌左翼：直立式黃銅象牙 `J / Q / K / JK` 雙方功能卡立牌架。
+   - 綠桌右翼：胡桃木黃銅**機械翻牌記分板**（頂部為復古賭館紋章：方塊／單片鏡／天秤、3+1 顆大局寶石燈、左右發光燈管、3D 翻頁比分牌）。
+   - 螢幕底緣：第一人稱微扇形手持手牌（支援點擊與拖曳出牌），功能卡階段平滑切換為 4 張功能卡並在綠桌 2×5 上直接即時預演。
+3. **世界觀與角色雙層設定（表設定 × 裏設定）**：
+   - **正式鎖定畫風：方案 B「極粗墨線・高對比暗黑漫畫風（Graphic Comic Noir）」**（視覺基準圖見 `docs/character-sheets/style-lock-reference.jpg`）：
+     - **角色**：厚實變粗外輪廓黑墨線＋鮮明雙層硬邊賽璐璐陰影＋強背光輪廓光（Rim Highlight），4 色上限色盤、幾何平面瞳孔、零油膩 AI 漸層。
+     - **包廂背景**：大幅減法設計——**移除繁複細碎雕花與齒輪**，改以大塊粗黑墨線暗影拱門、簡潔絲絨簾幕剪影與高對比單色斜射窗光（珊瑚紅／幻影紫／深淵青）襯托角色。
+     - **牌桌與道具**：保留經典深綠絨布弧形桌底，強化粗黑描邊漫畫線條與高對比實體道具感。
+   - **表設定**：神秘復古地下撲克沙龍「**夜幕五號館（THE FIFTH PARLOR）**」。三位守關莊家第一階段**全面無惡魔角**、道具與稱號不外露魔族字眼。
+   - **裏設定伏筆（四花色 × 尾環階級系統）**：透過獨立動畫圖層（`540×560` 2K 方案 B 精繪去背延伸根部 PNG，直接錨定於 `.dealer-figure` 人物座標系內）在弧形桌後暗影處微微搖晃的**隱藏惡魔尾**，以尾桿立體金環數量暗喻五號館階級、並以尾刃對應撲克四花色——**01 緹可 ♦ 1 金環緋紅菱形刃尾**（`tiko/tail.png`）、**02 維斯帕 ♣ 2 金環哥德梅花刃尾**（`vesper/tail.png`）、**03 莫爾迦 ♠ 3 金環黑曜青晶黑桃刃尾**（`morga/tail.png`），隨平常／思考／得意／吃驚自動朝外側擺動（`--tail-dir`），確保各視窗比例下根部穩固銜接腰際且不與肩披／對話框互遮，搭配三視圖右側「二階段黑影長角覺醒形態」供未來擴充。
+4. **三關四花色 v3 陣容（對應現有三檔 AI；預留 STAGE 04 ♥ 愛心女角為最終關）**：
+   - **STAGE 01｜緹可（TIKO）— ♦ 方塊** — 紅磚牌廊・見習荷官（`beginner` 輕鬆，珊瑚橘紅 `#ff5c6c`，耳狀髮束＋`1♦`/`5♦` 雙插牌小黑禮帽＋紅金翻領馬甲與左胸紅金方塊 `♦` 懷錶鏈別針＋紅寶石菱形蝴蝶結＋正側背同步不對稱吊帶襪，緋紅方塊紋章，**1 金環緋紅菱形刃尾**）。
+   - **STAGE 02｜維斯帕（VESPER）— ♣ 梅花** — 紫帷舞台・近景魔術師（`intermediate` 標準，幻影紫 `#a855f7`，紫銀不對稱短髮＋**金框哥德三葉梅花 `♣` 單片紫晶鏡**＋紫晶梅花領巾胸針＋深靛紫金邊燕尾服與直條紋馬甲 `♣` 懷錶鏈／袖扣，`smug` 手持 `A♣` 牌扇、`surprised` 梅花單片鏡滑落無穿幫，梅花紫晶紋章，**2 金環紫黑哥德梅花刃尾**）。
+   - **STAGE 03｜莫爾迦（MORGA）— ♠ 黑桃 × 天秤** — 玫瑰大廳・五號館館主（`expert` 挑戰，深淵青 `#2dd4bf`，冷銀長髮＋黑金黑桃 `♠` 角飾肩披肩＋高領雙盤天秤黑桃支點扣＋**黑琺瑯鑲金黑桃 `♠` 胸前雙扣**與雙股金鍊垂掛金天秤＋金黑桃紋長黑手套，黑桃天秤紋章，**3 金環黑曜青晶哥德黑桃刃尾**）。
+   - *STAGE 04（預留，本次未實作）｜未公開女角 — ♥ 愛心（預留為最終關卡，預計 4 金環愛心尾）*。
+
+---
+
+## 2. 已完成檔案清單
+
+### 正式 2K 三視圖角色設定表與風格基準圖（供後續精修／繪師接手基準）
+- `docs/character-sheets/style-lock-reference.jpg`（**已定案：方案 B 極粗墨線・高對比暗黑漫畫風基準樣張**）
+- `docs/character-sheets/tiko-sheet.jpg`
+- `docs/character-sheets/vesper-sheet.jpg`
+- `docs/character-sheets/morga-sheet.jpg`
+- *(來源專案參考：Google Flow `Nano Banana 3` · 2K，專案連結 `https://flow.google.com/project/925f8b58-3d58-47e2-8082-a10e7d41eddd`)*
+
+### 遊戲實戰素材（方案 B 統一版：已切圖、外圍與臂洞去背、去白邊抗鋸齒、統一 `1040×820` 頭部對齊置底 ＋ 獨立 2K 精繪 `tail.png`）
+- `frontend/assets/dealers/tiko/`：厚黑描邊 v2 6 表情透明 PNG ＋ **1 金環精繪黑桃尾 `tail.png`** ＋ 方案 B 簡化珊瑚窗光 `room.jpg`
+- `frontend/assets/dealers/vesper/`：厚黑描邊 v2 6 表情透明 PNG ＋ **2 金環精繪空心菱形尾 `tail.png`** ＋ 方案 B 簡化紫光劇場 `room.jpg`
+- `frontend/assets/dealers/morga/`：厚黑描邊 v2 6 表情透明 PNG ＋ **3 金環精繪雙叉青晶尾 `tail.png`** ＋ 方案 B 簡化蒼青玫瑰窗大廳 `room.jpg`
+- `.gitignore`：已補上 `!frontend/assets/dealers/**/*.jpg`、`!frontend/assets/dealers/**/*.png`、`!docs/character-sheets/*.jpg` 白名單。
+
+### 通關模式前端程式（已全面重構）
+- `frontend/challenge-dealers.js`：三關角色資料、色票主題、尾巴與紋章設定、台詞庫、預留 `phase2` 欄位。
+- `frontend/challenge.html`：三關選關大廳（`#lobby`）＋單屏對戰舞台（`#arena`）＋SVG 微笑雙弧綠桌＋獨立精繪尾巴圖層（`#dealer-tail`）與紋章／漫畫符號 SVG＋VS 開場與規則原生 `<dialog>`。
+- `frontend/challenge.css`：完整桌機 `100dvh` 單屏排版、手機直向（`≤760px`）綠桌下移記分板／立牌重排、獨立尾巴與翻牌動畫、`@starting-style` top-layer 轉場與 `prefers-reduced-motion` 支援。
+- `frontend/challenge.js`：選關大廳與 `localStorage` 通關進度（含「自由挑關」開關與 `?dealer=<id>` 捷徑）、點擊／拖曳出牌、1 勝 5 / 2 勝 4 逆轉專屬台詞觸發、功能卡綠桌即時預演、對手 Cut-in 與大局結算。
+
+---
+
+## 3. 已完成驗證紀錄
+
+- **策略單元測試**：`node tests/test_computer_strategy_runtime.js` 通過。
+- **瀏覽器實測（方案 B 統一版，桌機 `1440×900` ＋ 手機 `390×844`）**：
+  - 三關選關大廳、Stage 01 緹可、Stage 02 維斯帕、Stage 03 莫爾迦皆完成實測：Console 錯誤 `0`、圖片／網路失敗 `0`（50/50 OK）。
+  - 桌機 `1440×900` 完整單屏無捲動，對話氣泡、`!` 驚嘆號、汗滴、桌後隱藏尾巴、綠桌粗墨木框、左右道具與底部扇形手牌均零重疊。
+  - 手機直向 `390×844` 單行頂部條無換行、記分板與 `J/Q/K/JK` 立牌移至 2×5 牌面下方綠桌區，零重疊與零捲軸。
+
+---
+
+## 4. 下次接續待辦清單（依建議優先順序）
+
+1. **【試玩驗收】親自點玩三關手感與細節確認**：
+   - 開啟 `frontend/challenge.html`（本機預覽伺服器）實際打完三關，確認台詞節奏、功能卡預演手感與三關視覺統一感。
+2. **【美術精修與壓縮（可選）】立繪人工打磨與 WebP 輕量化**：
+   - 若要縮減 GitHub Pages 傳輸體積，可將 `frontend/assets/dealers/*/*.png` 批次轉為透明 WebP 並同步更新 `challenge-dealers.js`。
+   - 若日後依 `docs/character-sheets/*-sheet.jpg` 手繪細修，直接覆蓋同名圖檔即可無痛升級。
+3. **【進階演出（可選）】音效與卡牌交換位移動畫**：
+   - 加入輕量 Web Audio 合成音效（發牌、翻牌、翻牌記分板跳動、Cut-in 衝擊音、火漆印蓋章，附靜音開關）。
+   - 功能卡結算時加入卡牌實際交換位移動畫（FLIP transition）。
+4. **【二階段／裏關擴充（預留）】**：
+   - 依三張三視圖右側的「黑影＋惡魔角＋魔化瞳孔」造型產出 `phase2` 差分立繪，串接至 `challenge-dealers.js` 的 `phase2` 欄位，於賽點決勝局或二週目裏關觸發覺醒演出。
+5. **【提交上線】Commit 並推送 GitHub Pages**：
+   - `.gitignore` 白名單已設定好，檢視 `git status` 後即可提交。
+
+---
+
+## 5. 快速重啟預覽指令
+
+```powershell
+# 在專案根目錄執行，接著用瀏覽器開啟 http://127.0.0.1:8766/challenge.html
+node -e "const h=require('http'),f=require('fs'),p=require('path');const r=p.resolve('frontend');const t={'.html':'text/html; charset=utf-8','.js':'text/javascript','.css':'text/css','.svg':'image/svg+xml','.jpg':'image/jpeg','.png':'image/png','.webp':'image/webp'};h.createServer((q,s)=>{let u=decodeURIComponent(q.url.split('?')[0]);if(u.endsWith('/'))u+='index.html';const fp=p.join(r,u.replace(/^\/+/,''));if(!fp.startsWith(r)){s.writeHead(403);return s.end();}f.readFile(fp,(e,d)=>{if(e){s.writeHead(404);return s.end('not found');}s.writeHead(200,{'Content-Type':t[p.extname(fp)]||'application/octet-stream','Cache-Control':'no-store'});s.end(d);});}).listen(8766,'127.0.0.1',()=>console.log('http://127.0.0.1:8766/challenge.html'))"
+```
