@@ -354,6 +354,283 @@
         ],
       },
     },
+    {
+      id: "rouge",
+      stageNumber: "04",
+      stageLabel: "STAGE 04",
+      name: "露玖",
+      codeName: "ROUGE",
+      title: "緋絲秘廳・幕後館主",
+      roomName: "緋金提線秘廳",
+      tagline: "莫爾迦只是替我守門的司儀。真正的賭局，現在才剛拉起第一條金線。",
+      lobbyHint: "五號館真正的幕後主人。會即時捕捉你的出牌節奏並精準收網，切忌重複套路。",
+      difficulty: "expert",
+      difficultyLabel: "真館主",
+      aiProfile: "mind_reader",
+      suit: "heart",
+      crest: "heart-lock",
+      tail: {
+        src: "./assets/dealers/rouge/tail.png",
+        rings: 4,
+        side: "right",
+      },
+      theme: {
+        accent: "#e11d48",
+        accentBright: "#fda4af",
+        accentSoft: "rgba(225, 29, 72, 0.36)",
+        roomGlow: "rgba(225, 29, 72, 0.24)",
+        cardBackStart: "#5c1026",
+        cardBackEnd: "#1a060d",
+      },
+      room: "./assets/dealers/rouge/room.jpg",
+      sheet: "../docs/character-sheets/rouge-sheet.jpg",
+      portraits: {
+        neutral: "./assets/dealers/rouge/neutral.png",
+        thinking: "./assets/dealers/rouge/thinking.png",
+        smug: "./assets/dealers/rouge/smug.png",
+        annoyed: "./assets/dealers/rouge/annoyed.png",
+        surprised: "./assets/dealers/rouge/surprised.png",
+        pleased: "./assets/dealers/rouge/pleased.png",
+        cutin: "./assets/dealers/rouge/smug.png",
+      },
+      phase2: {
+        enabled: false,
+        title: "緋絲秘廳・提線真身",
+      },
+      lines: {
+        intro: [
+          "能穿過莫爾迦的大廳來到這裡，我對你確實有些興趣了。請入座吧。",
+          "歡迎來到五號館最深處。把你的籌碼與習慣，都交給這張綠桌吧。",
+        ],
+        dealt: [
+          "牌已懸上金線。你打算沿用剛才的節奏，還是替自己換個劇本？",
+          "請出牌吧。指尖的猶豫，比牌面更誠實喔。",
+          "下一路，你會選擇安全，還是試著扯斷我的線呢？",
+        ],
+        cpuLane: [
+          "正如絲線所牽引的，這一路歸我了。",
+          "很溫順的一步呢。可惜都在我的掌心之中。",
+          "輕輕一拉，局勢就傾向我這邊了。",
+        ],
+        mindRead: [
+          "呵呵……你上一局也在這裡選了相同的節奏呢。",
+          "重複的習慣，會自己把線頭纏到我指尖上喔。",
+          "猜中了。你的下一步，比你以為的更好讀懂。",
+        ],
+        playerLane: [
+          "……喔？刻意避開了平常的節奏呢。",
+          "不錯的剪斷。看來不能只靠慣性推算你了。",
+          "這一路讓給你吧，算作給聰明客人的回禮。",
+        ],
+        upsetLoss: [
+          "竟敢用小牌逆咬……呵呵，這份膽識我收下了。",
+          "唔……連這根線也被你硬生生扯斷了呢。",
+        ],
+        tieLane: [
+          "步調完全重合了呢。真是令人愉悅的默契。",
+          "平手。看來我們同時盯上了同一個破綻。",
+        ],
+        functionPhase: [
+          "五張數字牌只是布線——現在，才要決定整排牌的歸屬。",
+          "選好你的秘儀吧。我已經把你的後手都算進棋譜裡了。",
+        ],
+        functionPick: [
+          "指向那一路……是真心要翻盤，還是做給我看的假動作呢？",
+          "有趣的位置。讓我看看你的牌能不能逃過收網。",
+        ],
+        cutin: [
+          "絲線收緊——這盤局的結局，由我重寫。",
+          "輕輕一勾，牌面就會乖乖回到它該去的地方。",
+        ],
+        roundPlayer: [
+          "拿下一大局了呢。很好，你確實配得上這張主桌。",
+          "……看來我得把指尖的線再收緊一些了。",
+        ],
+        roundCpu: [
+          "這一大局，我收下了。你的呼吸節奏已經完全被我記住了喔。",
+          "劇本很順利呢。下一局，你還藏著什麼驚喜？",
+        ],
+        roundTie: [
+          "勢均力敵的一幕。那麼，我們繼續下一段演出吧。",
+        ],
+        dealerMatchPoint: [
+          "再收下最後一局，今晚的五號館就依舊完美無缺了。",
+        ],
+        playerMatchPoint: [
+          "被客人逼到退無可退……呵呵，真是久違的悸動呢。",
+        ],
+        tiebreak: [
+          "第四大局加賽。把你藏在袖子裡最後一張底牌亮出來吧。",
+        ],
+        matchPlayer: [
+          "精彩絕倫的破局。今晚，五號館真正主人的席位……暫且讓給你了。",
+          "呵呵……徹底敗給你了呢。看來這張綠桌終於迎來了能扯斷金線的客人。",
+        ],
+        matchCpu: [
+          "勝負已定。等你學會藏好自己的習慣，隨時歡迎再來緋絲秘廳坐坐。",
+          "別氣餒，能與我打到這裡的客人已經屈指可數了。再來一局嗎？",
+        ],
+        matchTie: [
+          "居然能與我戰成全場平手……這條金線，得再續一場才行呢。",
+        ],
+      },
+    },
+    {
+      id: "jesta",
+      stageNumber: "05",
+      stageLabel: "STAGE 05",
+      name: "潔絲塔",
+      codeName: "JESTA",
+      title: "裂幕狂想・亂入第五人",
+      roomName: "霓虹裂幕舞台",
+      tagline: "嘿咻！打完四張花色就想收工？四大天王有第五個，這不是常識嗎——！",
+      lobbyHint: "踹門亂入的破格第五人！熱愛極端反殺牌與大膽砸出 JOKER 翻桌，節奏極難捉摸。",
+      difficulty: "expert",
+      difficultyLabel: "EXTRA 亂入",
+      aiProfile: "wildcard",
+      hiddenUntilUnlocked: true,
+      isExtraStage: true,
+      suit: "joker",
+      crest: "jester-mask",
+      tail: {
+        src: "./assets/dealers/jesta/tail.png",
+        rings: 5,
+        side: "left",
+      },
+      theme: {
+        accent: "#ec4899",
+        accentBright: "#f9a8d4",
+        accentSoft: "rgba(236, 72, 153, 0.38)",
+        roomGlow: "rgba(236, 72, 153, 0.28)",
+        cardBackStart: "#5b1544",
+        cardBackEnd: "#170815",
+      },
+      room: "./assets/dealers/jesta/room.jpg",
+      sheet: "../docs/character-sheets/jesta-sheet.jpg",
+      portraits: {
+        neutral: "./assets/dealers/jesta/neutral.png",
+        thinking: "./assets/dealers/jesta/thinking.png",
+        smug: "./assets/dealers/jesta/smug.png",
+        annoyed: "./assets/dealers/jesta/annoyed.png",
+        surprised: "./assets/dealers/jesta/surprised.png",
+        pleased: "./assets/dealers/jesta/pleased.png",
+        cutin: "./assets/dealers/jesta/smug.png",
+      },
+      phase2: {
+        enabled: false,
+        title: "裂幕狂想・燃焰鬼牌真身",
+      },
+      // 右下角露玖吐槽小框框連動事件表（詳見第 6 節）
+      cameoEvents: {
+        intro: {
+          speakerId: "rouge",
+          badge: "露玖 · 真館主",
+          mood: "annoyed",
+          delayMs: 450,
+          durationMs: 4400,
+          text: "……我才是五號館真正的主人喔。",
+          oncePerMatch: true,
+        },
+        jokerCutin: {
+          speakerId: "rouge",
+          badge: "露玖 · 真館主",
+          mood: "annoyed",
+          delayMs: 350,
+          durationMs: 3800,
+          text: "別隨便把我的綠桌整個掀翻啊……",
+          oncePerMatch: true,
+        },
+        playerMatchPoint: {
+          speakerId: "rouge",
+          badge: "露玖 · 真館主",
+          mood: "neutral",
+          delayMs: 500,
+          durationMs: 3800,
+          text: "看來亂入搶位也是要看實力的呢。",
+          oncePerMatch: true,
+        },
+        matchPlayer: {
+          speakerId: "rouge",
+          badge: "露玖 · 真館主",
+          mood: "pleased",
+          delayMs: 550,
+          durationMs: 4600,
+          text: "呼……終於安靜了。今晚多謝你幫忙收拾場子。",
+          oncePerMatch: true,
+        },
+      },
+      lines: {
+        intro: [
+          "四大天王有第五個，這不是常識嗎！五號館的壓軸主角登場啦——！",
+        ],
+        dealt: [
+          "蓋好囉～猜猜我是拍大牌、還是埋了專門吃你的小陷阱？",
+          "規則什麼的乖乖照打多無聊，快出牌讓我嚇嚇你吧！",
+          "嘻嘻，這張牌連我自己都覺得超瘋的，接招吧！",
+        ],
+        cpuLane: [
+          "哇哈哈！中計啦！剛剛的表情我記下來了喔！",
+          "這一路歸 JOKER 大人收下～鈴鈴響起來！",
+          "太保守啦！照乖乖牌打法可贏不了我喔！",
+        ],
+        playerLane: [
+          "呿——竟然沒上鉤？你這個人怎麼這麼難騙啦！",
+          "哼，才讓給你一路而已，等下連本帶利翻回來！",
+          "咦，竟然被你躲過了？下次我可要玩更大囉！",
+        ],
+        upsetLoss: [
+          "嗚哇啊啊？！用反殺招打小丑本人也太犯規了吧！！",
+          "等等等等！那是我的招牌戲法耶，怎麼反被你陰了？！",
+        ],
+        tieLane: [
+          "喔喔！跟我想到同一張去了？你其實也有點瘋嘛！",
+          "平手！這種默契讓我有點起雞皮疙瘩耶～",
+        ],
+        functionPhase: [
+          "數字牌暖場結束——接下來才是把整張桌子掀翻的馬戲重頭戲！",
+          "嘻嘻嘻，猜猜我現在手裡捏著的，是不是那張王牌？",
+        ],
+        functionPick: [
+          "點那一路？嘿嘿，你確定等下盤面不會整個乾坤大挪移？",
+          "嗯哼～放好就別後悔喔，我的手已經癢得不得了啦！",
+        ],
+        cutin: [
+          "歡迎來到鬼牌時間——整張牌桌歸我玩弄啦！！",
+          "叮鈴鈴～以為局勢定下來了嗎？全部給我翻面吧！",
+        ],
+        roundPlayer: [
+          "咕嗚……這大局算你走運！下一局我絕對不講武德了喔！",
+          "可惡可惡！不准得意啦，好戲才演到一半而已！",
+        ],
+        roundCpu: [
+          "耶呼——這大局我搶走啦！怎麼樣，心跳加速了吧？",
+          "安可安可！觀眾們，這就是壓軸第五人的實力啦！",
+        ],
+        roundTie: [
+          "居然打平？！太好玩了，再加演一場更瘋的！",
+        ],
+        dealerMatchPoint: [
+          "最後一局囉！準備好把『五號館制霸』的頭銜雙手奉上吧！",
+        ],
+        playerMatchPoint: [
+          "唔唔……只差一局就能把我趕下台？才、才不會讓你得逞咧！",
+        ],
+        tiebreak: [
+          "第四大局終極加賽！把最後的底牌全都砸上桌來吧！！",
+        ],
+        matchPlayer: [
+          "嗚哇啊啊啊——居然真的輸給正統派玩家了！不算不算，明天我還要再踹門啦！",
+          "轉圈圈……頭好暈……好啦好啦，今晚的『1～5 真冠軍』先借你當一下！",
+        ],
+        matchCpu: [
+          "哇哈哈！果然壓軸還是歸我 JOKER 大人！不服氣就馬上再來挑戰吧！",
+          "贏啦贏啦～四大天王？現在這間館是我的遊樂場啦！",
+        ],
+        matchTie: [
+          "整場平手？！這比誰贏都還戲劇化耶，快再來一場分個生死啦！",
+        ],
+      },
+    },
   ];
 
   const byId = (id) => dealers.find((dealer) => dealer.id === id);

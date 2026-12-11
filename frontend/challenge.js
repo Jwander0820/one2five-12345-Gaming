@@ -4,15 +4,17 @@
   const cardFaceOptions = { aceAsNumber: true };
   const STORAGE_KEY = "one2five.campaign.v2";
   const FLIP_MS = 440;
+  const MIND_READER_THRESHOLD = 0.15;
 
   const strategy = window.ComputerStrategy;
   const playingCards = window.PlayingCards;
   const catalog = window.ChallengeDealers;
+  const history = window.ChallengeHistory;
 
   const $ = (id) => document.getElementById(id);
   const statusEl = $("turn-status");
 
-  if (!strategy?.available || !playingCards || !catalog?.list?.length) {
+  if (!strategy?.available || !playingCards || !catalog?.list?.length || !history) {
     if (statusEl) statusEl.textContent = "對戰系統未能載入，請重新整理。";
     return;
   }
@@ -26,10 +28,12 @@
 
   // DOM references
   const lobby = $("lobby");
+  const lobbyKicker = $("lobby-kicker");
   const lobbyBanner = $("lobby-banner");
   const stageGrid = $("stage-grid");
   const freePlayToggle = $("free-play-toggle");
   const freePlayState = $("free-play-state");
+  const exportHistoryBtn = $("export-history-btn");
   const resetProgressBtn = $("reset-progress-btn");
 
   const arena = $("arena");
@@ -68,6 +72,10 @@
   const dealerStockLabel = $("dealer-stock-label");
 
   const cutin = $("cutin");
+  const cameoToast = $("cameo-toast");
+  const cameoArt = $("cameo-art");
+  const cameoBadge = $("cameo-badge");
+  const cameoText = $("cameo-text");
   const introDialog = $("intro");
   const introStart = $("intro-start");
   const introBack = $("intro-back");
@@ -103,8 +111,14 @@
     }
   };
 
+  const isStageVisible = (dealer) =>
+    !dealer.hiddenUntilUnlocked ||
+    Boolean(progress.freePlay || progress.cleared.rouge || progress.cleared[dealer.id]);
+
   const isStageUnlocked = (index) => {
     if (progress.freePlay || index === 0) return true;
+    const dealer = catalog.list[index];
+    if (dealer?.hiddenUntilUnlocked) return isStageVisible(dealer);
     const prev = catalog.list[index - 1];
     return Boolean(prev && progress.cleared[prev.id]);
   };
@@ -119,6 +133,10 @@
   let reactTimer = 0;
   let lastCpuTally = -1;
   let lastPlayerTally = -1;
+  let matchVersion = 0;
+  let cameoTimer = 0;
+  let cameoReturnFocus = null;
+  const cameoQueue = [];
   const pendingTimers = new Set();
   const state = {};
 
@@ -156,8 +174,11 @@
   // ---- Asset preloading ----------------------------------------------------
 
   const preloaded = new Set();
+  const cameoPortrait = ({ speakerId, mood }) => catalog.byId(speakerId)?.portraits?.[mood];
+
   const preloadDealerAssets = (dealer) => {
-    const urls = [dealer.room, dealer.tail?.src, ...Object.values(dealer.portraits || {})].filter(Boolean);
+    const cameos = Object.values(dealer.cameoEvents ?? {}).map(cameoPortrait);
+    const urls = [dealer.room, dealer.tail?.src, ...Object.values(dealer.portraits || {}), ...cameos].filter(Boolean);
     urls.forEach((src) => {
       if (preloaded.has(src)) return;
       preloaded.add(src);
@@ -169,15 +190,23 @@
   // ---- Lobby rendering & navigation ----------------------------------------
 
   const renderLobby = () => {
+    const savedRounds = history.listRounds().length;
+    exportHistoryBtn.disabled = savedRounds === 0;
+    exportHistoryBtn.textContent = savedRounds ? `匯出牌譜（${savedRounds} 大局）` : "匯出牌譜";
     freePlayToggle.setAttribute("aria-pressed", String(progress.freePlay));
     freePlayState.textContent = progress.freePlay ? "開" : "關";
     lobbyBanner.hidden = !allStagesCleared();
+    lobbyKicker.textContent = isStageVisible(catalog.byId("jesta"))
+      ? "THE FIFTH PARLOR · 1~5 五重心理博弈"
+      : "THE FIFTH PARLOR · 四花色心理博弈";
 
-    stageGrid.replaceChildren(...catalog.list.map((dealer, index) => {
+    stageGrid.replaceChildren(...catalog.list.flatMap((dealer, index) => {
+      if (!isStageVisible(dealer)) return [];
       const unlocked = isStageUnlocked(index);
       const record = progress.cleared[dealer.id];
       const li = document.createElement("li");
       li.className = "stage-card";
+      li.classList.toggle("stage-card--intruder", Boolean(dealer.isExtraStage));
       li.dataset.locked = String(!unlocked);
       li.style.setProperty("--card-accent", dealer.theme.accent);
 
@@ -203,7 +232,7 @@
 
       const tag = document.createElement("span");
       tag.className = "stage-card-tag";
-      tag.textContent = `${dealer.stageLabel} · ${dealer.difficultyLabel}`;
+      tag.textContent = dealer.isExtraStage ? dealer.stageLabel : `${dealer.stageLabel} · ${dealer.difficultyLabel}`;
 
       const stamp = document.createElement("span");
       stamp.className = "stage-card-stamp";
@@ -219,6 +248,12 @@
       }
 
       visual.append(roomImg, vignette, portrait, tag, stamp);
+      if (dealer.isExtraStage) {
+        const extra = document.createElement("span");
+        extra.className = "stage-card-extra";
+        extra.textContent = "EXTRA · 亂入";
+        visual.append(extra);
+      }
 
       const body = document.createElement("div");
       body.className = "stage-card-body";
@@ -278,9 +313,70 @@
 
   // ---- Dealer presentation & hidden-tail layer -----------------------------
 
-  const cancelPending = () => {
+  const cancelDealerLines = () => {
     pendingTimers.forEach(clearTimeout);
     pendingTimers.clear();
+  };
+
+  const cancelPending = () => {
+    matchVersion += 1;
+    cancelDealerLines();
+    clearTimeout(reactTimer);
+    dealerStage.dataset.react = "";
+    arena.dataset.react = "";
+    cutin.hidden = true;
+    cameoQueue.length = 0;
+    closeCameo();
+  };
+
+  const closeCameo = () => {
+    clearTimeout(cameoTimer);
+    cameoTimer = 0;
+    cameoToast.hidden = true;
+    delete cameoToast.dataset.leaving;
+    cameoReturnFocus = null;
+    presentNextCameo();
+  };
+
+  const presentNextCameo = () => {
+    if (cameoTimer || !cameoQueue.length) return;
+    const { event, showAt } = cameoQueue.shift();
+    const show = () => {
+      cameoReturnFocus = document.activeElement;
+      cameoArt.src = cameoPortrait(event);
+      cameoBadge.textContent = event.badge;
+      cameoToast.hidden = false;
+      cameoText.textContent = event.text;
+      cameoTimer = setTimeout(() => {
+        if (reduceMotion.matches || cameoToast.contains(document.activeElement)) {
+          dismissCameo();
+        } else {
+          cameoToast.dataset.leaving = "true";
+          cameoTimer = setTimeout(closeCameo, 160);
+        }
+      }, event.durationMs);
+    };
+    const delay = Math.max(0, showAt - performance.now());
+    if (reduceMotion.matches || !delay) show();
+    else cameoTimer = setTimeout(show, delay);
+  };
+
+  const dismissCameo = () => {
+    if (cameoToast.contains(document.activeElement)) {
+      const target = cameoReturnFocus?.matches("button, a[href], [tabindex]") &&
+        !cameoReturnFocus.closest("[hidden], :disabled")
+        ? cameoReturnFocus : backToLobbyBtn;
+      target.focus({ preventScroll: true });
+    }
+    closeCameo();
+  };
+
+  const queueCameo = (key) => {
+    const event = activeDealer.cameoEvents?.[key];
+    if (!event || (event.oncePerMatch && state.firedCameos.has(key))) return;
+    if (event.oncePerMatch) state.firedCameos.add(key);
+    cameoQueue.push({ event, showAt: performance.now() + event.delayMs });
+    presentNextCameo();
   };
 
   const portraitFor = (mood) => activeDealer.portraits?.[mood] ?? activeDealer.portraits?.neutral;
@@ -325,10 +421,13 @@
     dealerLine.classList.add("is-new");
   };
 
-  const say = (...args) => {
-    cancelPending();
-    speak(...args);
+  const say = (event, ...args) => {
+    cancelDealerLines();
+    speak(event, ...args);
+    queueCameo(event);
   };
+
+  const sayIntro = () => say("intro", activeDealer.isExtraStage ? "smug" : "neutral");
 
   const sayLater = (delay, ...args) => {
     const timer = setTimeout(() => {
@@ -552,6 +651,7 @@
   const strategyContext = () => ({
     mode: "advanced",
     difficulty: activeDealer.difficulty,
+    useCampaignHistory: activeDealer.aiProfile === "mind_reader",
     cpuBoard: state.cpuBoard.map(({ value }) => value),
     playerBoard: state.playerBoard.map(({ value }) => value),
     cpuCards: state.cpuCards,
@@ -561,14 +661,67 @@
     minorLead: state.cpuMinorScore - state.playerMinorScore,
   });
 
-  const prepareOpponent = () => {
-    state.pendingNumber = strategy.chooseNumberCard({
+  const readingPlayer = () =>
+    activeDealer.aiProfile === "mind_reader" &&
+    strategy.getCampaignCounterWeight() >= MIND_READER_THRESHOLD;
+
+  // Only adjust the expert's legal options. Sampling by total weight normalizes the distribution.
+  const sampleDealerAction = (distribution, multiplier) => {
+    const choices = distribution.filter(({ probability }) => probability > 0);
+    const weights = choices.map((entry) => entry.probability * multiplier(entry));
+    let roll = Math.random() * weights.reduce((total, weight) => total + weight, 0);
+    for (let index = 0; index < choices.length; index += 1) {
+      roll -= weights[index];
+      if (roll < 0) return choices[index].action;
+    }
+    return choices.at(-1)?.action;
+  };
+
+  const safeExpertChoices = (distribution, threshold) => {
+    const candidates = distribution.filter(({ probability }) => probability >= threshold);
+    return candidates.length ? candidates : distribution;
+  };
+
+  const chooseDealerNumberCard = () => {
+    const context = {
       ...strategyContext(),
       cpuRemaining: state.cpuRemaining,
       playerRemaining: state.playerRemaining,
       scoreDiff: state.roundLead,
       roundIndex: state.playerBoard.length,
-    });
+    };
+    if (!activeDealer.aiProfile) return strategy.chooseNumberCard(context);
+
+    const planningSeed = Math.floor(Math.random() * (window.COMPUTER_STRATEGY_POLICY.planningModulus - 1));
+    const distribution = strategy.expertNumberDistribution({ ...context, planningSeed });
+    if (activeDealer.aiProfile === "wildcard") {
+      return sampleDealerAction(safeExpertChoices(distribution, 0.05), ({ action }) => {
+        const counter = { 1: 5, 2: 4 }[action];
+        const canCounter = counter && context.playerRemaining.includes(counter);
+        return (action === 3 ? 1 : 1.35) * (canCounter ? 1.15 : 1);
+      });
+    }
+    return sampleMindReader(distribution);
+  };
+
+  const sampleMindReader = (distribution) => {
+    const sharpen = readingPlayer();
+    return sampleDealerAction(distribution, ({ probability }) => sharpen ? probability ** 0.6 : 1);
+  };
+
+  const chooseDealerFunctionAction = (context) => {
+    if (!activeDealer.aiProfile) return strategy.chooseFunctionAction(context);
+
+    const distribution = strategy.expertFunctionDistribution(context);
+    if (activeDealer.aiProfile === "wildcard") {
+      return sampleDealerAction(safeExpertChoices(distribution, 0.06), ({ action }) =>
+        ({ JK: 2.2, K: 1.6 }[action.card] ?? 1));
+    }
+    return sampleMindReader(distribution);
+  };
+
+  const prepareOpponent = () => {
+    state.pendingNumber = chooseDealerNumberCard();
   };
 
   const selectedFunction = () => ({
@@ -624,7 +777,8 @@
 
   const beginFunctionPhase = (fromKeyboard, justPlayed) => {
     setPhase("function");
-    state.pendingFunction = strategy.chooseFunctionAction(strategyContext());
+    const context = strategyContext();
+    state.pendingFunction = chooseDealerFunctionAction(context);
     sayLater(FLIP_MS + 620, "functionPhase", "thinking");
     renderMatchPoint();
     handEl.hidden = true;
@@ -681,7 +835,9 @@
     const isUpset = payoff < 0 && ((value === 1 && cpuCard.value === 5) || (value === 2 && cpuCard.value === 4));
 
     if (payoff > 0) {
-      sayLater(FLIP_MS, "cpuLane", "smug", "gloat");
+      const mindRead = state.mindReadLines < 2 && readingPlayer();
+      if (mindRead) state.mindReadLines += 1;
+      sayLater(FLIP_MS, mindRead ? "mindRead" : "cpuLane", "smug", "gloat");
     } else if (isUpset) {
       sayLater(FLIP_MS, "upsetLoss", "surprised", "hit");
     } else if (payoff < 0) {
@@ -710,13 +866,11 @@
     marker.hidden = false;
   };
 
-  const playCutin = async (card) => {
+  const showCutin = (card) => {
     $("cutin-card").textContent = functionCardLabel(card);
     $("cutin-line").textContent = pickLine("cutin");
     setMood("smug");
     cutin.hidden = false;
-    await pause(1150);
-    cutin.hidden = true;
   };
 
   const recordStageClear = () => {
@@ -740,15 +894,17 @@
     const playerAction = selectedFunction();
     if (state.phase !== "function" || !playerAction.card || !playerAction.position) return;
     const fromKeyboard = event.detail === 0;
+    const match = matchVersion;
 
     const cpuAction = state.pendingFunction;
+    const context = strategyContext();
     const before = { cpuBoard: state.cpuBoard, playerBoard: state.playerBoard };
     const mine = strategy.resolveFunctionActions(state.cpuBoard, state.playerBoard, {}, playerAction);
     const after = strategy.resolveFunctionActions(state.cpuBoard, state.playerBoard, cpuAction, playerAction);
     const { cpu: cpuWins, player: playerWins } = tally(after.cpuBoard, after.playerBoard);
 
     setPhase("settling");
-    cancelPending();
+    cancelDealerLines();
     functionControls.hidden = true;
     laneViews.forEach((view) => { view.target.hidden = true; });
     statusEl.textContent = `你發動 ${functionCardLabel(playerAction.card)}，等待${activeDealer.name}翻開功能卡…`;
@@ -756,9 +912,14 @@
     renderTally(mine.cpuBoard, mine.playerBoard);
     showPlacement(playerAction, "player");
     await pause(620);
+    if (match !== matchVersion) return;
 
     statusEl.textContent = `${activeDealer.name}發動 ${functionCardLabel(cpuAction.card)}（第 ${romanPositions[cpuAction.position - 1]} 路）`;
-    await playCutin(cpuAction.card);
+    showCutin(cpuAction.card);
+    await pause(1150);
+    if (match !== matchVersion) return;
+    cutin.hidden = true;
+    if (cpuAction.card === "JK") queueCameo("jokerCutin");
 
     renderLanes(after.cpuBoard, after.playerBoard, { settled: before });
     renderTally(after.cpuBoard, after.playerBoard);
@@ -767,7 +928,22 @@
     void table.offsetWidth;
     table.classList.add("is-settling");
     await pause(680);
+    if (match !== matchVersion) return;
 
+    const record = {
+      id: `${state.matchId}.${state.majorRound}`,
+      matchId: state.matchId,
+      stageId: activeDealer.id,
+      majorRound: state.majorRound,
+      recordedAt: Date.now(),
+      context: { ...context, cpuCards: [...context.cpuCards], playerCards: [...context.playerCards] },
+      cpuAction,
+      playerAction,
+      cpuWins,
+      playerWins,
+    };
+    history.saveRound(record);
+    if (activeDealer.aiProfile === "mind_reader") strategy.learnCampaignRound(record);
     state.cpuMinorScore += cpuWins;
     state.playerMinorScore += playerWins;
     state.cpuMajorScore += Number(cpuWins > playerWins);
@@ -816,8 +992,16 @@
       if (matchWinner === "player") {
         recordStageClear();
         const nextStage = nextDealerAfter(activeDealer);
-        title = nextStage ? `${activeDealer.stageLabel} 通關！解鎖「${nextStage.name}」` : "全館制霸！你擊敗了五號館館主";
-        advanceButton.textContent = nextStage ? `前往 ${nextStage.stageLabel}：${nextStage.name}` : "再戰館主";
+        if (activeDealer.id === "rouge") {
+          title = "STAGE 04 通關！⚠️ 不速之客踹門亂入——";
+          advanceButton.textContent = "迎戰 EXTRA 亂入：潔絲塔";
+        } else if (activeDealer.isExtraStage) {
+          title = allStagesCleared() ? "五號館全五關制霸！" : "STAGE 05 通關！你擊退了亂入者";
+          advanceButton.textContent = `再戰${activeDealer.name}`;
+        } else if (nextStage) {
+          title = `${activeDealer.stageLabel} 通關！解鎖「${nextStage.name}」`;
+          advanceButton.textContent = `前往 ${nextStage.stageLabel}：${nextStage.name}`;
+        }
         nextActionMode = nextStage ? "nextStage" : "rematch";
       } else if (matchWinner === "cpu") {
         title = `${activeDealer.name}守下這張牌桌`;
@@ -912,6 +1096,7 @@
     state.cpuBoard = [];
     state.playerBoard = [];
     state.roundLead = 0;
+    state.mindReadLines = 0;
     state.selectedCardIndex = null;
     state.selectedPosition = null;
     lastCpuTally = -1;
@@ -953,12 +1138,22 @@
 
     const side = matchPointSide();
     if (side === "final") say("tiebreak", "smug");
-    else if (side === "cpu" || side === "both") say("dealerMatchPoint", "smug");
-    else if (side === "player") say("playerMatchPoint", "surprised");
+    else if (side === "player" || (side === "both" && activeDealer.cameoEvents?.playerMatchPoint)) {
+      say("playerMatchPoint", "surprised");
+    } else if (side === "cpu" || side === "both") say("dealerMatchPoint", "smug");
     else say("dealt", "thinking");
   };
 
   const resetMatch = () => {
+    cancelPending();
+    if (activeDealer.aiProfile === "mind_reader") {
+      strategy.loadCampaignHistory(history.listRounds().filter(({ stageId }) => {
+        const dealer = catalog.byId(stageId);
+        return dealer && !dealer.isExtraStage;
+      }));
+    }
+    state.matchId = window.crypto.randomUUID?.() ?? window.crypto.getRandomValues(new Uint32Array(4)).join("-");
+    state.firedCameos = new Set();
     state.majorRound = 1;
     state.majorResults = [];
     state.cpuMajorScore = 0;
@@ -985,7 +1180,7 @@
     if (showIntro) {
       if (!introDialog.open) introDialog.showModal();
     } else {
-      say("intro", "neutral");
+      sayIntro();
       handEl.querySelector("button:enabled")?.focus({ preventScroll: true });
     }
   };
@@ -998,6 +1193,18 @@
     renderLobby();
   });
 
+  exportHistoryBtn.addEventListener("click", () => {
+    const rounds = history.listRounds();
+    if (!rounds.length) return;
+    const file = new Blob([JSON.stringify({ schemaVersion: 1, rounds }, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(file);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "one2five-campaign-history.json";
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  });
+
   resetProgressBtn.addEventListener("click", () => {
     progress.cleared = {};
     saveProgress();
@@ -1006,10 +1213,11 @@
 
   backToLobbyBtn.addEventListener("click", openLobby);
   resultLobbyBtn.addEventListener("click", openLobby);
+  $("cameo-close").addEventListener("click", dismissCameo);
 
   introStart.addEventListener("click", () => {
     if (introDialog.open) introDialog.close();
-    say("intro", "neutral");
+    sayIntro();
     handEl.querySelector("button:enabled")?.focus({ preventScroll: true });
   });
 
@@ -1037,15 +1245,14 @@
       else openLobby();
     } else if (state.phase === "finished") {
       resetMatch();
-      say("intro", "neutral");
+      sayIntro();
       if (event.detail === 0) handEl.firstElementChild?.focus();
     }
   });
 
-  // Preload all lobby neutral portraits & rooms gently
-  catalog.list.forEach(preloadDealerAssets);
+  catalog.list.filter(isStageVisible).forEach(preloadDealerAssets);
 
-  // Initial route: deep-link `?dealer=<id>` goes straight into stage; otherwise open 3-stage lobby
+  // Deep links provide direct practice access regardless of lobby progress.
   const requested = new URLSearchParams(window.location.search).get("dealer");
   if (requested && catalog.byId(requested)) {
     enterStage(requested, { showIntro: true });

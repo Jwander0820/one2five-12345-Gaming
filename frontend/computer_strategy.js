@@ -149,6 +149,7 @@
   };
 
   let observationStore = loadStore();
+  let campaignObservations = emptyModeObservations();
 
   const saveStore = () => {
     try {
@@ -713,9 +714,11 @@
 
   const expertFunctionDistribution = ({
     cpuBoard, playerBoard, cpuCards, playerCards,
-    cpuMajorScore = 0, playerMajorScore = 0, minorLead = 0, mode = "advanced",
+    cpuMajorScore = 0, playerMajorScore = 0, minorLead = 0, mode = "advanced", useCampaignHistory = false,
   }) => {
-    const model = functionModel(cpuCards, playerCards, observationStore.modes[mode] ?? observationStore.modes.advanced);
+    const observations = useCampaignHistory ? campaignObservations
+      : observationStore.modes[mode] ?? observationStore.modes.advanced;
+    const model = functionModel(cpuCards, playerCards, observations);
     if (!model.actions.length || !model.replies.length) return [];
     return evaluateFunctions(cpuBoard, playerBoard, cpuCards,
       matchContext(cpuCards, cpuMajorScore, playerMajorScore, minorLead), model).distribution;
@@ -845,12 +848,13 @@
   const expertNumberDistribution = ({
     cpuRemaining, playerRemaining, scoreDiff = 0, roundIndex = 0, mode = "basic",
     cpuBoard = [], playerBoard = [], cpuCards: cpuFunctions, playerCards: playerFunctions,
-    cpuMajorScore = 0, playerMajorScore = 0, minorLead = 0, planningSeed = 0,
+    cpuMajorScore = 0, playerMajorScore = 0, minorLead = 0, planningSeed = 0, useCampaignHistory = false,
   }) => {
     const cpuCards = [...new Set(cpuRemaining)].sort();
     const playerCards = [...new Set(playerRemaining)].sort();
     if (cpuCards.length === 0 || cpuCards.length !== playerCards.length) return [];
-    const observations = observationStore.modes[mode] ?? observationStore.modes.basic;
+    const observations = useCampaignHistory ? campaignObservations
+      : observationStore.modes[mode] ?? observationStore.modes.basic;
     const { predict, trust } = numberPredictor(observations, playerBoard, cpuBoard);
     const entries = (probabilities) => cpuCards
       .map((card, i) => ({ action: card, probability: probabilities[i] }))
@@ -979,8 +983,7 @@
   };
 
   // Record one completed five-card order and the CPU cards it faced.
-  const recordNumberSequence = (mode, sequence, cpuSequence = []) => {
-    const observations = observationStore.modes[mode] ?? observationStore.modes.basic;
+  const learnNumberSequence = (observations, sequence, cpuSequence = []) => {
     const model = observations.numberModel;
     const played = sequence.slice(0, 5);
     const faced = cpuSequence.slice(0, 5);
@@ -1014,6 +1017,10 @@
       if (fresh) remaining.splice(remaining.indexOf(card), 1);
     });
     observations.completedSequences += 1;
+  };
+
+  const recordNumberSequence = (mode, sequence, cpuSequence) => {
+    learnNumberSequence(observationStore.modes[mode] ?? observationStore.modes.basic, sequence, cpuSequence);
     saveStore();
   };
 
@@ -1040,8 +1047,7 @@
     state.edgeFast += EXPERT.edge_fast_rate * (gain - state.edgeFast);
   };
 
-  const recordFunctionAction = (mode, card, position, context = null) => {
-    const observations = observationStore.modes[mode] ?? observationStore.modes.advanced;
+  const learnFunctionAction = (observations, card, position, context) => {
     if (context) {
       // Score the experts on this reply before any table learns from it.
       scoreFunctionReply(observations, card, position, context);
@@ -1079,7 +1085,21 @@
     });
     observations.functionCounts.cards[card] += 1;
     observations.functionCounts.positions[String(position)] += 1;
+  };
+
+  const recordFunctionAction = (mode, card, position, context = null) => {
+    learnFunctionAction(observationStore.modes[mode] ?? observationStore.modes.advanced, card, position, context);
     saveStore();
+  };
+
+  const learnCampaignRound = ({ context, playerAction }) => {
+    learnNumberSequence(campaignObservations, context.playerBoard, context.cpuBoard);
+    learnFunctionAction(campaignObservations, playerAction.card, playerAction.position, context);
+  };
+
+  const loadCampaignHistory = (rounds) => {
+    campaignObservations = emptyModeObservations();
+    rounds.forEach(learnCampaignRound);
   };
 
   const clearObservations = () => {
@@ -1108,6 +1128,9 @@
     expertFunctionDistribution,
     expertNumberDistribution,
     getOpponentCounterWeight: (mode = "advanced") => counterWeight(observationStore.modes[mode]),
+    getCampaignCounterWeight: () => campaignObservations.completedSequences ? counterWeight(campaignObservations) : 0,
+    loadCampaignHistory,
+    learnCampaignRound,
     resolveFunctionActions,
     advancedMatchWinner,
     roundPayoff,

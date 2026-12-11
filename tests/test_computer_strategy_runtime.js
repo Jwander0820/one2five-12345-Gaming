@@ -165,4 +165,26 @@ require(runtimePath);
 assert.equal(JSON.stringify(global.ComputerStrategy.expertNumberDistribution(fullHands)), learned);
 global.ComputerStrategy.clearObservations();
 
+// The campaign's replayed rounds train Rouge without changing the advanced-mode store.
+const campaignStrategy = global.ComputerStrategy;
+const campaignRound = {
+  context: tacticalContext,
+  playerAction: { card: "JK", position: 1 },
+};
+const campaignOpening = { ...openingState, useCampaignHistory: true };
+const coldCampaign = keyed(campaignStrategy.expertNumberDistribution(campaignOpening));
+const regularAdvanced = keyed(campaignStrategy.expertNumberDistribution(openingState));
+assert.equal(campaignStrategy.getCampaignCounterWeight(), 0);
+const rounds = Array.from({ length: 12 }, () => campaignRound);
+campaignStrategy.loadCampaignHistory(rounds);
+const personalOpening = keyed(campaignStrategy.expertNumberDistribution(campaignOpening));
+assert.notDeepEqual(personalOpening, coldCampaign);
+assert.ok(campaignStrategy.getCampaignCounterWeight() > 0);
+assert.deepEqual(keyed(campaignStrategy.expertNumberDistribution(openingState)), regularAdvanced);
+assert.equal(campaignStrategy.getObservationSummary().advanced, 0);
+campaignStrategy.loadCampaignHistory(rounds);
+assert.deepEqual(keyed(campaignStrategy.expertNumberDistribution(campaignOpening)), personalOpening);
+campaignStrategy.loadCampaignHistory([]);
+assert.deepEqual(keyed(campaignStrategy.expertNumberDistribution(campaignOpening)), coldCampaign);
+
 console.log("computer strategy runtime checks passed");

@@ -285,7 +285,7 @@ ul {
 
 .stage-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: clamp(14px, 2vw, 24px);
   width: min(100%, 78rem);
   margin-inline: auto;
@@ -298,7 +298,7 @@ ul {
   --card-accent: #ff5c6c;
   position: relative;
   display: grid;
-  grid-template-rows: minmax(250px, 44dvh) auto;
+  grid-template-rows: minmax(220px, 34dvh) auto;
   border: 3px solid var(--ink);
   border-radius: 18px;
   overflow: hidden;
@@ -461,6 +461,43 @@ ul {
   padding: 8px 18px;
 }
 
+.stage-card--intruder {
+  grid-column: 1 / -1;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  grid-template-rows: auto;
+  min-height: 222px;
+}
+
+.stage-card--intruder .stage-card-body {
+  align-content: center;
+  border-top: 0;
+  border-left: 3px solid var(--card-accent);
+  background: linear-gradient(165deg, #341327, #110d17 70%);
+}
+
+.stage-card--intruder .stage-card-portrait {
+  height: 100%;
+}
+
+.stage-card-extra {
+  position: absolute;
+  right: 18px;
+  bottom: 16px;
+  padding: 6px 11px;
+  border: 2px solid var(--ink);
+  background: #f9a8d4;
+  color: var(--ink);
+  font: 900 0.78rem / 1.1 var(--mono);
+  transform: rotate(-7deg);
+  box-shadow: 0 4px 0 var(--ink);
+}
+
+@media (min-width: 1180px) {
+  .stage-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
 .lobby-footer {
   display: flex;
   flex-wrap: wrap;
@@ -486,7 +523,12 @@ ul {
   cursor: pointer;
 }
 
-.lobby-reset:hover {
+.lobby-reset:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.lobby-reset:not(:disabled):hover {
   color: var(--ivory);
   border-color: var(--brass-light);
 }
@@ -641,6 +683,15 @@ ul {
   height: 74%;
   transform-origin: 94% 95%;
   transform: rotate(-9deg);
+}
+
+.tail-anchor[data-dealer="rouge"] {
+  right: -8%;
+}
+
+.tail-anchor[data-dealer="jesta"] {
+  left: -6%;
+  height: 61%;
 }
 
 .dealer-tail {
@@ -1419,6 +1470,7 @@ ul {
   width: min(94vw, 34rem);
   transform: translateX(-50%);
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   justify-items: center;
 }
 
@@ -1635,6 +1687,82 @@ ul {
   flex-wrap: wrap;
   gap: 8px;
   justify-content: flex-end;
+}
+
+.cameo-toast {
+  position: fixed;
+  right: clamp(16px, 2.2vw, 28px);
+  bottom: clamp(16px, 2.4vh, 26px);
+  z-index: 35;
+  display: grid;
+  grid-template-columns: 56px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  width: min(320px, 28vw);
+  padding: 8px;
+  border: 3px solid var(--ink);
+  border-left: 6px solid #e11d48;
+  border-radius: 12px 12px 4px 12px;
+  background: #221019;
+  box-shadow: inset 0 0 0 1px rgba(232, 207, 144, 0.45), 0 6px 0 var(--ink);
+  animation: cameo-in 200ms cubic-bezier(0.16, 1.2, 0.4, 1) both;
+}
+
+.cameo-toast[data-leaving="true"] {
+  animation: cameo-out 160ms ease-in both;
+}
+
+.cameo-avatar {
+  width: 56px;
+  height: 56px;
+  overflow: hidden;
+  border: 2.5px solid var(--ink);
+  border-radius: 7px;
+  background: #1e0b14;
+}
+
+.cameo-avatar img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 50% 12%;
+  transform: scale(1.45);
+  transform-origin: 50% 16%;
+}
+
+.cameo-badge {
+  color: #fda4af;
+  font-size: 0.7rem;
+  font-weight: 900;
+}
+
+.cameo-text {
+  color: var(--ivory-bright);
+  font-size: 0.82rem;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.cameo-close {
+  align-self: start;
+  min-width: 32px;
+  min-height: 32px;
+  border: 1px solid #6d4051;
+  border-radius: 6px;
+  background: #351925;
+  color: var(--ivory-bright);
+  font: inherit;
+  cursor: pointer;
+}
+
+@keyframes cameo-in {
+  from { opacity: 0; transform: translateX(12px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+
+@keyframes cameo-out {
+  to { opacity: 0; }
 }
 
 /* ==================== OPPONENT FUNCTION CARD COMIC CUT-IN ==================== */
@@ -2220,10 +2348,6 @@ dialog::backdrop {
 /* ==================== RESPONSIVE BREAKPOINTS ==================== */
 
 @media (max-width: 1080px) {
-  .stage-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
   .dealer-bubble {
     right: calc(50% + clamp(90px, 14vw, 140px));
     max-width: 14rem;
@@ -2252,6 +2376,16 @@ dialog::backdrop {
 
   .stage-grid {
     grid-template-columns: 1fr;
+  }
+
+  .stage-card--intruder {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(220px, 34dvh) auto;
+  }
+
+  .stage-card--intruder .stage-card-body {
+    border-left: 0;
+    border-top: 3px solid var(--card-accent);
   }
 
   /* Compact single-line top HUD on narrow mobile */
@@ -2308,6 +2442,14 @@ dialog::backdrop {
   .dealer-figure {
     bottom: -24px;
     height: calc(100% - 28px);
+  }
+
+  .dealer-stage[data-dealer="jesta"] .dealer-figure {
+    left: calc(50% - 8px);
+  }
+
+  .tail-anchor[data-dealer="jesta"] {
+    left: 1%;
   }
 
   .dealer-bubble {
@@ -2478,6 +2620,43 @@ dialog::backdrop {
     flex: 1;
   }
 
+  .cameo-toast {
+    top: calc(env(safe-area-inset-top) + 58px);
+    right: 10px;
+    bottom: auto;
+    grid-template-columns: 34px minmax(0, 1fr);
+    align-items: start;
+    gap: 5px;
+    width: min(156px, 42vw);
+    padding: 5px;
+  }
+
+  .cameo-avatar {
+    width: 34px;
+    height: 38px;
+    margin-top: 3px;
+  }
+
+  .cameo-badge {
+    display: block;
+    padding-right: 19px;
+    font-size: 0.64rem;
+  }
+
+  .cameo-text {
+    margin-top: 4px;
+    font-size: 0.75rem;
+    line-height: 1.35;
+  }
+
+  .cameo-close {
+    position: absolute;
+    top: 2px;
+    right: 2px;
+    min-width: 23px;
+    min-height: 23px;
+  }
+
   .intro-shell {
     grid-template-columns: 1fr;
     align-items: end;
@@ -2503,6 +2682,11 @@ dialog::backdrop {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .cameo-toast,
+  .cameo-toast[data-leaving="true"] {
+    animation: none;
+  }
+
   .rules-dialog,
   .intro-dialog {
     transition-duration: 100ms;

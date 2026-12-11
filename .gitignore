@@ -8,6 +8,7 @@
 !frontend/assets/table-felt.jpg
 !frontend/assets/dealers/**/*.jpg
 !docs/character-sheets/*.jpg
+!docs/character-sheets/concepts/*.jpg
 *.jpeg
 *.png
 !frontend/assets/cards/*.png

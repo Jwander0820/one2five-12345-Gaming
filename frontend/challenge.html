@@ -12,6 +12,7 @@
   <script src="./computer_strategy.js" defer></script>
   <script src="./playing-cards.js" defer></script>
   <script src="./challenge-dealers.js" defer></script>
+  <script src="./challenge-history.js" defer></script>
   <script src="./challenge.js" defer></script>
 </head>
 <body>
@@ -43,6 +44,25 @@
         <polygon points="40,16.5 42.4,20.5 40,24 37.6,20.5" fill="#2dd4bf" />
       </symbol>
 
+      <symbol id="crest-heart-lock" viewBox="0 0 80 36">
+        <path d="M6 34 C18 28, 28 18, 40 6 C52 18, 62 28, 74 34 Z" fill="#3a0d19" stroke="#d9b66c" stroke-width="2.2" stroke-linejoin="round" />
+        <path d="M40 13 C34 5, 24 10, 26 19 C27 23, 33 28, 40 33 C47 28, 53 23, 54 19 C56 10, 46 5, 40 13 Z" fill="#e11d48" stroke="#e8cf90" stroke-width="1.8" stroke-linejoin="round" />
+        <path d="M28 18 L34 12 L39 15 L35 19 L30 22 Z" fill="#fb7185" />
+        <path d="M40 31 L46 23 L51 22 Z" fill="#a01038" />
+        <path d="M42 12 L44 16 L41 18 M31 23 L36 24 L36 27" fill="none" stroke="#7e1230" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round" />
+        <path d="M40 17 A3 3 0 0 0 38.7 22.7 L37.4 27 H42.6 L41.3 22.7 A3 3 0 0 0 40 17 Z" fill="#241017" stroke="#e8cf90" stroke-width="0.9" stroke-linejoin="round" />
+      </symbol>
+
+      <symbol id="crest-jester-mask" viewBox="0 0 80 36">
+        <path d="M6 34 C18 28, 28 18, 40 6 C52 18, 62 28, 74 34 Z" fill="#280e24" stroke="#d9b66c" stroke-width="2.2" stroke-linejoin="round" />
+        <path d="M33 17 Q25 8 19 17 M47 17 Q55 8 61 17" fill="none" stroke="#ec4899" stroke-width="2.6" stroke-linecap="round" />
+        <circle cx="19" cy="19" r="3" fill="#ec4899" stroke="#ffe082" stroke-width="1.2" />
+        <circle cx="61" cy="19" r="3" fill="#ec4899" stroke="#ffe082" stroke-width="1.2" />
+        <path d="M27 12 Q34 17 40 14 Q46 17 53 12 C53 22 49 30 40 33 C31 30 27 22 27 12 Z" fill="#e8cf90" stroke="#18110c" stroke-width="1.7" stroke-linejoin="round" />
+        <path d="M40 31 Q49 27 51 17 L46 23 Q43 27 40 31 Z" fill="#bc8748" />
+        <path d="M31 21 Q34.5 16 38 21 Q34.5 19 31 21 M42 21 Q45.5 16 49 21 Q45.5 19 42 21 M34 24 Q40 27 46 24 Q40 33 34 24 Z" fill="#24101f" />
+      </symbol>
+
       <!-- Crisp lane verdict glyphs -->
       <symbol id="icon-win" viewBox="0 0 24 24">
         <path d="M3 17 L5 7 L10 12 L12 5 L14 12 L19 7 L21 17 Z" fill="currentColor" stroke="#18120a" stroke-width="1.4" stroke-linejoin="round" />
@@ -56,7 +76,7 @@
     </defs>
   </svg>
 
-  <!-- ==================== VIEW 1: 3-STAGE PARLOR LOBBY ==================== -->
+  <!-- ==================== VIEW 1: PARLOR LOBBY ==================== -->
   <section class="lobby" id="lobby" aria-labelledby="lobby-title">
     <header class="lobby-header">
       <a class="hud-pill" href="./index.html">
@@ -64,7 +84,7 @@
       </a>
 
       <div class="lobby-brand">
-        <p class="lobby-kicker">THE FIFTH PARLOR · 三關制心理博弈</p>
+        <p class="lobby-kicker" id="lobby-kicker">THE FIFTH PARLOR · 四花色心理博弈</p>
         <h1 id="lobby-title">夜幕五號館</h1>
       </div>
 
@@ -79,16 +99,19 @@
     <div class="lobby-banner" id="lobby-banner" hidden>
       <span class="lobby-banner-seal" aria-hidden="true">制霸</span>
       <div>
-        <strong>五號館全關卡制霸</strong>
-        <p>你已擊敗三位神祕莊家，現在可隨時重溫任意包廂，或等待日後「裏關二階段」開啟。</p>
+        <strong>五號館全五關制霸</strong>
+        <p>你已征服四大花色莊家並擊退亂入的第五人潔絲塔，現在可隨時重溫任意包廂，或等待日後「二階段覺醒」開啟。</p>
       </div>
     </div>
 
     <ol class="stage-grid" id="stage-grid" aria-label="通關關卡列表"></ol>
 
     <footer class="lobby-footer">
-      <p>每關採進階規則（1–5 數字牌＋J/Q/K/JOKER 功能卡，先贏兩大局通關）。進度僅保存在此瀏覽器。</p>
-      <button class="lobby-reset" id="reset-progress-btn" type="button">重設通關紀錄</button>
+      <p>每關採進階規則，先贏兩大局通關。進度和牌譜保存在此瀏覽器，露玖會參考你在本館的既有牌譜。</p>
+      <div class="lobby-tools">
+        <button class="lobby-reset" id="export-history-btn" type="button" disabled>匯出牌譜</button>
+        <button class="lobby-reset" id="reset-progress-btn" type="button">重設通關紀錄</button>
+      </div>
     </footer>
   </section>
 
@@ -324,6 +347,17 @@
         </div>
       </div>
     </section>
+
+    <aside class="cameo-toast" id="cameo-toast" aria-live="polite" hidden>
+      <div class="cameo-avatar">
+        <img id="cameo-art" alt="" width="1040" height="820" />
+      </div>
+      <div class="cameo-body">
+        <span class="cameo-badge" id="cameo-badge"></span>
+        <p class="cameo-text" id="cameo-text"></p>
+      </div>
+      <button class="cameo-close" id="cameo-close" type="button" aria-label="關閉吐槽訊息">×</button>
+    </aside>
   </main>
 
   <!-- Opponent Function Card Comic Cut-in -->
