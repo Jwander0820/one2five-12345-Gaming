@@ -49,13 +49,13 @@
 - `frontend/assets/dealers/vesper/`：厚黑描邊 v2 6 表情透明 PNG ＋ **2 金環精繪空心菱形尾 `tail.png`** ＋ 方案 B 簡化紫光劇場 `room.jpg`
 - `frontend/assets/dealers/morga/`：厚黑描邊 v2 6 表情透明 PNG ＋ **3 金環精繪雙叉青晶尾 `tail.png`** ＋ 方案 B 簡化蒼青玫瑰窗大廳 `room.jpg`
 - `frontend/assets/dealers/rouge/`、`frontend/assets/dealers/jesta/` 各有六種無角表情 `1040×820` 透明 PNG、`540×560` 尾圖與 `1600×900` 包廂 JPG。
-- `.gitignore`：已補上 `!frontend/assets/dealers/**/*.jpg`、`!frontend/assets/dealers/**/*.png`、`!docs/character-sheets/*.jpg` 白名單。
+- `frontend/assets/` 下的 JPG、JPEG、PNG 與 WebP 可隨專案提交。牌面、桌布、立繪與特寫路徑集中在 `frontend/game-assets.js`，替換範例見 [README](../README.md#替換遊戲素材)。
 
 ### 通關模式前端程式（已全面重構）
 - `frontend/challenge-dealers.js`：五關角色資料、色票、尾巴、紋章、台詞、AI 分層與吐槽事件。第四、五關的 `phase2.enabled` 為 `false`。
 - `frontend/challenge.html`：四關起始、第五關隱藏的選關大廳（`#lobby`），單屏對戰舞台（`#arena`）、記分板紋章、獨立尾巴（`#dealer-tail`）、露玖吐槽框與原生 `<dialog>`。
 - `frontend/challenge.css`：完整桌機 `100dvh` 單屏排版、手機直向（`≤760px`）綠桌下移記分板／立牌重排、獨立尾巴與翻牌動畫、`@starting-style` top-layer 轉場與 `prefers-reduced-motion` 支援。
-- `frontend/challenge.js`：沿用 `one2five.campaign.v2`、自由挑關與 `?dealer=<id>`。依角色設定包裝既有專家 AI，沿用標準 12345 相剋與功能牌結算。先過露玖即可由勝利視窗直達潔絲塔。吐槽事件依序顯示，離開或重開會清掉排程。
+- `frontend/challenge.js`：管理對戰流程與 `?dealer=<id>` 入口。大廳卡片與自由挑關操作在 `frontend/challenge-lobby.js`，解鎖與 `one2five.campaign.v2` 存檔由 `frontend/challenge-progress.js` 處理。荷官出牌偏好由 `frontend/dealer-strategy.js` 處理，數字相剋與功能牌結算共用 `frontend/game-rules.js`。先過露玖即可由勝利視窗直達潔絲塔。吐槽事件依序顯示，離開或重開會清掉排程。
 - `frontend/challenge-history.js`：第一到第五關每次完成大局結算，將雙方出牌順序、結算前的功能牌庫存、所選功能牌與牌路、比分存入此瀏覽器的牌譜。大廳可匯出 JSON。露玖以其中第一到第四關的樣本建立專用觀察，既有通關勝場和基礎模式的統計維持各自的用途。舊通關存檔只有進度，從更新後完成的大局開始累積可回放的牌譜。
 
 ---
@@ -101,7 +101,7 @@
    - 加入輕量 Web Audio 合成音效（發牌、翻牌、翻牌記分板跳動、Cut-in 衝擊音、火漆印蓋章，附靜音開關）。
    - 功能卡結算時加入卡牌實際交換位移動畫（FLIP transition）。
 4. **【二階段／裏關擴充（預留）】**：
-   - 依三張三視圖右側的「黑影＋惡魔角＋魔化瞳孔」造型產出 `phase2` 差分立繪，串接至 `challenge-dealers.js` 的 `phase2` 欄位，於賽點決勝局或二週目裏關觸發覺醒演出。
+   - 依三張三視圖右側的「黑影＋惡魔角＋魔化瞳孔」造型產出 `phase2` 差分立繪，串接至 `challenge-dealers.js` 的 `phase2` 欄位，第一階段打完結算後才演出變身，再用二階段專屬手牌另開大局。牌組機制留給玩家在交手時發現，詳見[玩法靈感 1](GAMEPLAY_IDEAS_01.md)。
 5. **【提交上線】Commit 並推送 GitHub Pages**：
    - `.gitignore` 白名單已設定好，檢視 `git status` 後即可提交。
 

@@ -1518,7 +1518,7 @@ th:first-child {
   font-weight: 800;
 }
 
-.func-card svg {
+.func-card .function-icon {
   width: 32px;
   height: 22px;
   fill: none;

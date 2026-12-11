@@ -19,15 +19,22 @@
   const appendFunctionCardFace = (element, card) => {
     const details = functionCardDetails[card];
     const symbol = document.createElement("span");
-    const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    const customIcon = window.GameAssets.functionIcons[card];
+    const icon = customIcon ? document.createElement("img") : document.createElementNS("http://www.w3.org/2000/svg", "svg");
     const caption = document.createElement("span");
     symbol.className = "func-card-symbol";
     caption.className = "func-card-caption";
     symbol.textContent = functionCardLabel(card);
     caption.textContent = details.caption;
-    icon.setAttribute("viewBox", "0 0 24 24");
+    icon.setAttribute("class", "function-icon");
+    if (customIcon) {
+      icon.src = customIcon;
+      icon.alt = "";
+    } else {
+      icon.setAttribute("viewBox", "0 0 24 24");
+      icon.innerHTML = details.path;
+    }
     icon.setAttribute("aria-hidden", "true");
-    icon.innerHTML = details.path;
     element.append(symbol, icon, caption);
   };
 
@@ -38,6 +45,16 @@
   };
 
   const createPlayingCardImage = (side, value, options = {}) => {
+    if (!Number.isSafeInteger(value) || value <= 0) throw new RangeError("牌面點數必須是正整數");
+    const src = window.GameAssets.numberFaces[side]?.[value];
+    if (src) {
+      const image = document.createElement("img");
+      image.className = "playing-card-image";
+      image.src = src;
+      image.alt = cardAccessibleName(side, value, options);
+      image.draggable = false;
+      return image;
+    }
     const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
     svg.setAttribute("class", "playing-card-image");
     svg.setAttribute("viewBox", "0 0 100 140");
@@ -54,9 +71,9 @@
     const rank = value === 1 && !options.aceAsNumber ? "A" : String(value);
     // A rotated copy keeps both corners aligned.
     const corner = `<text class="playing-card-rank" x="12" y="23">${rank}</text><path d="${suit}" transform="translate(12 31) scale(.34)"/>`;
-    const pips = pipPositions[value].map(([x, y]) =>
+    const pips = pipPositions[value]?.map(([x, y]) =>
       `<path d="${suit}" transform="translate(${x} ${y}) rotate(${y > 70 ? 180 : 0}) scale(${value === 1 ? 1.8 : 1})"/>`
-    ).join("");
+    ).join("") ?? `<text x="50" y="78" text-anchor="middle" font-size="26" textLength="52" lengthAdjust="spacingAndGlyphs">${rank}</text>`;
     svg.innerHTML = `<rect width="100" height="140" rx="10" fill="#fffdf8"/><g fill="${color}" aria-hidden="true">${corner}<g transform="rotate(180 50 70)">${corner}</g>${pips}</g>`;
     return svg;
   };

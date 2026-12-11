@@ -1599,7 +1599,7 @@ ul {
   font-size: 0.78rem;
 }
 
-.function-card svg {
+.function-card .function-icon {
   width: 18px;
   height: 18px;
   fill: none;

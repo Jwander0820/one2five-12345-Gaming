@@ -1,26 +1,27 @@
 (() => {
   const prefix = "one2five.campaign.round.v1.";
   const unsavedRounds = new Map();
-  const functionCards = ["J", "Q", "K", "JK"];
+  const decks = window.GameDecks;
 
-  const isNumberOrder = (values) =>
-    Array.isArray(values) && values.length === 5 &&
-    values.every((value) => Number.isInteger(value) && value >= 1 && value <= 5) &&
-    new Set(values).size === 5;
+  const isNumberOrder = (values, initial) =>
+    Array.isArray(values) && values.length === initial.length && decks.containsCards(initial, values);
 
-  const isFunctionAction = (action, available) =>
+  const isFunctionAction = (action, available, initial) =>
     Array.isArray(available) && available.length > 0 &&
-    available.every((card) => functionCards.includes(card)) &&
-    new Set(available).size === available.length &&
+    decks.containsCards(initial.functions, available) &&
     available.includes(action?.card) &&
-    Number.isInteger(action.position) && action.position >= 1 && action.position <= 5;
+    Number.isInteger(action.position) && action.position >= 1 && action.position <= initial.numbers.length;
 
-  const isRound = (round) => round && typeof round.id === "string" &&
-    typeof round.stageId === "string" && Number.isFinite(round.recordedAt) &&
-    isNumberOrder(round.context?.cpuBoard) && isNumberOrder(round.context?.playerBoard) &&
-    isFunctionAction(round.cpuAction, round.context.cpuCards) &&
-    isFunctionAction(round.playerAction, round.context.playerCards) &&
-    [round.context.cpuMajorScore, round.context.playerMajorScore, round.context.minorLead].every(Number.isInteger);
+  const isRound = (round) => {
+    const deal = round?.deal ?? decks.standard;
+    return round && typeof round.id === "string" && typeof round.stageId === "string" &&
+      Number.isFinite(round.recordedAt) && decks.isDeal(deal) &&
+      isNumberOrder(round.context?.cpuBoard, deal.cpu.numbers) &&
+      isNumberOrder(round.context?.playerBoard, deal.player.numbers) &&
+      isFunctionAction(round.cpuAction, round.context.cpuCards, deal.cpu) &&
+      isFunctionAction(round.playerAction, round.context.playerCards, deal.player) &&
+      [round.context.cpuMajorScore, round.context.playerMajorScore, round.context.minorLead].every(Number.isInteger);
+  };
 
   const saveRound = (round) => {
     if (!isRound(round)) return;

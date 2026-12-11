@@ -23,7 +23,6 @@
       suit: "diamond",
       crest: "diamond",
       tail: {
-        src: "./assets/dealers/tiko/tail.png",
         rings: 1,
         side: "left",
       },
@@ -35,17 +34,7 @@
         cardBackStart: "#6e1b2c",
         cardBackEnd: "#240a12",
       },
-      room: "./assets/dealers/tiko/room.jpg",
       sheet: "../docs/character-sheets/tiko-sheet.jpg",
-      portraits: {
-        neutral: "./assets/dealers/tiko/neutral.png",
-        thinking: "./assets/dealers/tiko/thinking.png",
-        smug: "./assets/dealers/tiko/smug.png",
-        annoyed: "./assets/dealers/tiko/annoyed.png",
-        surprised: "./assets/dealers/tiko/surprised.png",
-        pleased: "./assets/dealers/tiko/pleased.png",
-        cutin: "./assets/dealers/tiko/smug.png",
-      },
       // 預留二階段／裏關覺醒設定（對照 docs/character-sheets/tiko-sheet.jpg 右側）
       phase2: {
         enabled: false,
@@ -139,7 +128,6 @@
       suit: "club",
       crest: "monocle",
       tail: {
-        src: "./assets/dealers/vesper/tail.png",
         rings: 2,
         side: "right",
       },
@@ -151,17 +139,7 @@
         cardBackStart: "#492174",
         cardBackEnd: "#190c2b",
       },
-      room: "./assets/dealers/vesper/room.jpg",
       sheet: "../docs/character-sheets/vesper-sheet.jpg",
-      portraits: {
-        neutral: "./assets/dealers/vesper/neutral.png",
-        thinking: "./assets/dealers/vesper/thinking.png",
-        smug: "./assets/dealers/vesper/smug.png",
-        annoyed: "./assets/dealers/vesper/annoyed.png",
-        surprised: "./assets/dealers/vesper/surprised.png",
-        pleased: "./assets/dealers/vesper/pleased.png",
-        cutin: "./assets/dealers/vesper/smug.png",
-      },
       phase2: {
         enabled: false,
         title: "紫帷舞台・幽火真身",
@@ -254,7 +232,6 @@
       suit: "spade",
       crest: "scale",
       tail: {
-        src: "./assets/dealers/morga/tail.png",
         rings: 3,
         side: "left",
       },
@@ -266,17 +243,7 @@
         cardBackStart: "#183e46",
         cardBackEnd: "#0a171c",
       },
-      room: "./assets/dealers/morga/room.jpg",
       sheet: "../docs/character-sheets/morga-sheet.jpg",
-      portraits: {
-        neutral: "./assets/dealers/morga/neutral.png",
-        thinking: "./assets/dealers/morga/thinking.png",
-        smug: "./assets/dealers/morga/smug.png",
-        annoyed: "./assets/dealers/morga/annoyed.png",
-        surprised: "./assets/dealers/morga/surprised.png",
-        pleased: "./assets/dealers/morga/pleased.png",
-        cutin: "./assets/dealers/morga/smug.png",
-      },
       phase2: {
         enabled: false,
         title: "玫瑰大廳・零和真身",
@@ -367,10 +334,10 @@
       difficulty: "expert",
       difficultyLabel: "真館主",
       aiProfile: "mind_reader",
+      historyStages: ["tiko", "vesper", "morga", "rouge"],
       suit: "heart",
       crest: "heart-lock",
       tail: {
-        src: "./assets/dealers/rouge/tail.png",
         rings: 4,
         side: "right",
       },
@@ -382,17 +349,7 @@
         cardBackStart: "#5c1026",
         cardBackEnd: "#1a060d",
       },
-      room: "./assets/dealers/rouge/room.jpg",
       sheet: "../docs/character-sheets/rouge-sheet.jpg",
-      portraits: {
-        neutral: "./assets/dealers/rouge/neutral.png",
-        thinking: "./assets/dealers/rouge/thinking.png",
-        smug: "./assets/dealers/rouge/smug.png",
-        annoyed: "./assets/dealers/rouge/annoyed.png",
-        surprised: "./assets/dealers/rouge/surprised.png",
-        pleased: "./assets/dealers/rouge/pleased.png",
-        cutin: "./assets/dealers/rouge/smug.png",
-      },
       phase2: {
         enabled: false,
         title: "緋絲秘廳・提線真身",
@@ -493,7 +450,6 @@
       suit: "joker",
       crest: "jester-mask",
       tail: {
-        src: "./assets/dealers/jesta/tail.png",
         rings: 5,
         side: "left",
       },
@@ -505,17 +461,7 @@
         cardBackStart: "#5b1544",
         cardBackEnd: "#170815",
       },
-      room: "./assets/dealers/jesta/room.jpg",
       sheet: "../docs/character-sheets/jesta-sheet.jpg",
-      portraits: {
-        neutral: "./assets/dealers/jesta/neutral.png",
-        thinking: "./assets/dealers/jesta/thinking.png",
-        smug: "./assets/dealers/jesta/smug.png",
-        annoyed: "./assets/dealers/jesta/annoyed.png",
-        surprised: "./assets/dealers/jesta/surprised.png",
-        pleased: "./assets/dealers/jesta/pleased.png",
-        cutin: "./assets/dealers/jesta/smug.png",
-      },
       phase2: {
         enabled: false,
         title: "裂幕狂想・燃焰鬼牌真身",
@@ -631,13 +577,20 @@
         ],
       },
     },
-  ];
+  ].map((dealer) => {
+    const art = window.GameAssets.dealerArt(dealer.id);
+    return { ...dealer, room: art.room, portraits: art.portraits, tail: { ...dealer.tail, src: art.tail } };
+  });
 
   const byId = (id) => dealers.find((dealer) => dealer.id === id);
 
   window.ChallengeDealers = {
     list: dealers,
     byId,
+    nextAfter(dealer) {
+      const index = dealers.indexOf(dealer);
+      return index >= 0 ? dealers[index + 1] ?? null : null;
+    },
     defaultDealer: dealers[0],
   };
 })();

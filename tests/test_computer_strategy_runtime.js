@@ -11,6 +11,9 @@ global.localStorage = {
 };
 
 require(path.resolve(__dirname, "../frontend/assets/generated/computer-strategy-policy.js"));
+require("../frontend/game-decks.js");
+require("../frontend/game-rules.js");
+require("../frontend/strategy-matrix.js");
 require(path.resolve(__dirname, "../frontend/computer_strategy.js"));
 
 assert.equal(global.ComputerStrategy.available, true);

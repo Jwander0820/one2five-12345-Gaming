@@ -20,7 +20,36 @@ https://jwander0820.github.io/one2five-12345-Gaming/
 3. 連續出完 5 張牌後查看本局結果；進階模式還需選擇功能卡與放置位置。
 4. 按「重新開始」再開新局；本次頁面開啟期間的總比分會繼續累積。
 
-數字牌由 `frontend/12345.js` 直接產生內嵌 SVG，包含簡潔黑桃 A，不需在出牌時另外下載牌圖。原有 `frontend/assets/cards/*.png` 保留作為素材備份，遊戲不再載入。
+## 替換遊戲素材
+
+兩個遊戲頁面共用 `frontend/game-assets.js`。圖片路徑從 `frontend/` 起算，可以只換一張牌或一個表情，其餘沿用預設素材。數字牌預設由 `playing-cards.js` 繪製 SVG。
+
+| 想更換的內容 | 在 `game-assets.js` 修改的位置 |
+| --- | --- |
+| 數字牌 | 在 `numberFaces.player` 或 `numberFaces.cpu` 填入點數與圖片路徑。例如把 `player: {}` 改成 `player: { 1: "./assets/cards/p1_card_1_spades.png" }`。 |
+| 功能卡圖示 | 在 `functionIcons` 指定 `J`、`Q`、`K` 或 `JK` 的圖片。卡名與效果說明會繼續顯示。 |
+| 桌布 | 把 `tableFelt` 指向新的圖片。 |
+| 荷官 | 直接替換 `assets/dealers/<id>/` 的同名檔案，或在 `dealerOverrides` 依角色指定 `folder`、`room`、`tail`、`portraits`。 |
+
+例如要讓露玖使用獨立的發動特寫，可以在 `dealerOverrides` 加入以下項目，並把圖片放到對應位置。只替換 `smug` 時，特寫也會跟著使用新的得意表情。
+
+```js
+rouge: {
+  portraits: { cutin: "./assets/dealers/rouge/special.webp" },
+},
+```
+
+## 修改出牌行為
+
+關卡配牌、演算法與學習資料的選用方式，以及輪選與隨機發牌的未來草案，見[對戰模式、配牌與關卡 AI](docs/GAME_MODES_AND_DECKS.md)。
+
+- `frontend/game-rules.js` 管理數字牌出牌、勝負、功能卡交換順序、勝場累計與平手加賽。功能卡預演、正式結算與電腦推算使用同一個交換函式。結算畫面可從結果讀取每張牌的原始陣營及效果順序。
+- `frontend/computer_strategy.js` 選擇電腦要出的牌，高階策略的混合機率由 `frontend/strategy-matrix.js` 求解。`frontend/dealer-strategy.js` 處理闖關荷官的出牌偏好，`challenge-dealers.js` 的 `aiProfile` 決定各關使用哪種策略。
+- `frontend/12345.js` 和 `frontend/challenge.js` 處理玩家操作、動畫、對話與結果顯示。牌規回歸測試可執行 `node tests/test_game_rules.js`，策略比對可執行 `node tests/test_computer_strategy_runtime.js`。
+
+## 修改闖關大廳與進度
+
+關卡卡片的結構在 `frontend/challenge.html` 的 `#stage-card-template`。`frontend/challenge-lobby.js` 負責填入角色資料、切換自由挑關與匯出牌譜。`frontend/challenge-progress.js` 依角色列表順序判斷解鎖，並沿用瀏覽器的 `one2five.campaign.v2` 存檔。最佳比分先比大局勝差，勝差相同時保留玩家勝場較多的一筆。可執行 `node tests/test_challenge_progress.js` 驗證存檔相容與關卡解鎖。
 
 ## 電腦出牌策略
 

@@ -8,11 +8,19 @@
   <title>夜幕五號館｜1・2・3・4・5 通關模式</title>
   <link rel="icon" href="./assets/game-12345-icon.svg" type="image/svg+xml" />
   <link rel="stylesheet" href="./challenge.css" />
+  <script src="./game-decks.js" defer></script>
+  <script src="./game-rules.js" defer></script>
+  <script src="./game-assets.js" defer></script>
   <script src="./assets/generated/computer-strategy-policy.js" defer></script>
+  <script src="./strategy-matrix.js" defer></script>
   <script src="./computer_strategy.js" defer></script>
   <script src="./playing-cards.js" defer></script>
   <script src="./challenge-dealers.js" defer></script>
+  <script src="./hand-strategy.js" defer></script>
+  <script src="./dealer-strategy.js" defer></script>
   <script src="./challenge-history.js" defer></script>
+  <script src="./challenge-progress.js" defer></script>
+  <script src="./challenge-lobby.js" defer></script>
   <script src="./challenge.js" defer></script>
 </head>
 <body>
@@ -105,6 +113,27 @@
     </div>
 
     <ol class="stage-grid" id="stage-grid" aria-label="通關關卡列表"></ol>
+    <template id="stage-card-template">
+      <li class="stage-card">
+        <div class="stage-card-visual">
+          <img class="stage-card-room" alt="" width="1600" height="900" />
+          <div class="stage-card-vignette"></div>
+          <img class="stage-card-portrait" alt="" width="1040" height="820" />
+          <span class="stage-card-tag"></span>
+          <span class="stage-card-stamp"></span>
+          <span class="stage-card-extra">EXTRA · 亂入</span>
+        </div>
+        <div class="stage-card-body">
+          <div class="stage-card-head"><h2></h2><small></small></div>
+          <p class="stage-card-title"></p>
+          <p class="stage-card-hint"></p>
+          <div class="stage-card-meta">
+            <span class="stage-card-record"></span>
+            <button class="cta-brass stage-card-enter" type="button"></button>
+          </div>
+        </div>
+      </li>
+    </template>
 
     <footer class="lobby-footer">
       <p>每關採進階規則，先贏兩大局通關。進度和牌譜保存在此瀏覽器，露玖會參考你在本館的既有牌譜。</p>
@@ -119,7 +148,7 @@
   <main class="arena" id="arena" hidden>
     <!-- Layer 0: Atmospheric gothic parlor room backdrop -->
     <div class="room-layer" aria-hidden="true">
-      <img class="room-bg" id="room-bg" src="./assets/dealers/tiko/room.jpg" alt="" width="1600" height="900" fetchpriority="high" />
+      <img class="room-bg" id="room-bg" alt="" width="1600" height="900" fetchpriority="high" />
       <div class="room-vignette"></div>
       <div class="room-spotlight"></div>
     </div>
@@ -151,7 +180,6 @@
           <img
             class="dealer-tail"
             id="dealer-tail"
-            src="./assets/dealers/tiko/tail.png"
             alt=""
             width="540"
             height="560"
@@ -162,7 +190,6 @@
           <img
             class="dealer-art"
             id="dealer-art"
-            src="./assets/dealers/tiko/neutral.png"
             alt="緹可"
             width="1040"
             height="820"
@@ -199,7 +226,7 @@
       <svg class="table-svg" viewBox="0 0 1440 520" preserveAspectRatio="none" aria-hidden="true">
         <defs>
           <pattern id="green-felt-tex" patternUnits="userSpaceOnUse" width="380" height="380">
-            <image href="./assets/table-felt.jpg" width="380" height="380" preserveAspectRatio="xMidYMid slice" />
+            <image id="table-felt-image" width="380" height="380" preserveAspectRatio="xMidYMid slice" />
           </pattern>
           <linearGradient id="wood-rail-grad" x1="0%" y1="0%" x2="100%" y2="0%">
             <stop offset="0%" stop-color="#2c160d" />
@@ -364,7 +391,7 @@
   <div class="cutin" id="cutin" aria-hidden="true" hidden>
     <div class="cutin-band">
       <div class="cutin-portrait">
-        <img class="cutin-art" id="cutin-art" src="./assets/dealers/tiko/smug.png" alt="" width="1040" height="820" />
+        <img class="cutin-art" id="cutin-art" alt="" width="1040" height="820" />
       </div>
       <div class="cutin-copy">
         <p class="cutin-line" id="cutin-line"></p>
@@ -376,10 +403,10 @@
   <!-- Match VS Intro Splash (native modal dialog for proper top-layer & focus handling) -->
   <dialog class="intro-dialog" id="intro" aria-labelledby="intro-name">
     <div class="intro-shell">
-      <img class="intro-room" id="intro-room" src="./assets/dealers/tiko/room.jpg" alt="" width="1600" height="900" />
+      <img class="intro-room" id="intro-room" alt="" width="1600" height="900" />
       <div class="intro-scrim" aria-hidden="true"></div>
       <div class="intro-portrait" aria-hidden="true">
-        <img class="intro-art" id="intro-art" src="./assets/dealers/tiko/neutral.png" alt="" width="1040" height="820" />
+        <img class="intro-art" id="intro-art" alt="" width="1040" height="820" />
       </div>
       <div class="intro-copy">
         <p class="intro-stage" id="intro-stage">STAGE 01 · 輕鬆</p>
@@ -406,11 +433,11 @@
     </div>
 
     <div class="rules-body">
-      <h2>1. 五路數字牌（1–5）</h2>
-      <p>雙方各持 <strong>1 到 5</strong> 共五張牌，每路各出一張且不可重複。點數大者勝，但 <strong>1 勝 5</strong>、<strong>2 勝 4</strong>，同數平手。</p>
+      <h2>1. 五路數字牌</h2>
+      <p>每大局雙方各持五張數字牌，每路各出一張。標準手牌是 <strong>1 到 5</strong> 各一張。點數大者勝，但 <strong>1 勝 5</strong>、<strong>2 勝 4</strong>，同數平手。</p>
       <p class="rules-tip">小提示：點擊手牌或直接拖曳到綠色牌桌上皆可出牌。</p>
 
-      <h2>2. 四張秘儀功能卡（整場各用一次）</h2>
+      <h2>2. 秘儀功能卡（每出一張消耗一張）</h2>
       <p>五張數字牌全數揭露後，雙方各選一張功能卡並指定牌路 Ⅰ–Ⅴ：</p>
       <dl class="rules-cards">
         <div><dt>J</dt><dd>將我方該路牌與<strong>左鄰</strong>交換（最左換至最右）</dd></div>
