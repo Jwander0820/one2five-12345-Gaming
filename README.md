@@ -45,7 +45,8 @@ rouge: {
 
 - `frontend/game-rules.js` 管理數字牌出牌、勝負、功能卡交換順序、勝場累計與平手加賽。功能卡預演、正式結算與電腦推算使用同一個交換函式。結算畫面可從結果讀取每張牌的原始陣營及效果順序。
 - `frontend/computer_strategy.js` 選擇電腦要出的牌，高階策略的混合機率由 `frontend/strategy-matrix.js` 求解。`frontend/dealer-strategy.js` 處理闖關荷官的出牌偏好，`challenge-dealers.js` 的 `aiProfile` 決定各關使用哪種策略。
-- `frontend/12345.js` 和 `frontend/challenge.js` 處理玩家操作、動畫、對話與結果顯示。牌規回歸測試可執行 `node tests/test_game_rules.js`，策略比對可執行 `node tests/test_computer_strategy_runtime.js`。
+- `frontend/12345.js` 負責普通與進階對局，`frontend/challenge.js` 負責闖關與覺醒戰。兩頁共用 `card-input.js` 處理數字牌點擊與拖曳，畫面、演出及操作事件的分工見[對戰模式、配牌與關卡 AI](docs/GAME_MODES_AND_DECKS.md)。
+- 牌規回歸測試可執行 `node tests/test_game_rules.js`，策略比對可執行 `node tests/test_computer_strategy_runtime.js`。
 
 ## 修改闖關大廳與進度
 

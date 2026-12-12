@@ -6,7 +6,15 @@
 
 | 要更動的項目 | 修改位置 | 影響範圍 |
 | --- | --- | --- |
-| 基礎對戰介面、普通與進階流程 | `frontend/12345.js` | 基礎對戰 |
+| 普通與進階對局、電腦決策時機、勝負紀錄 | `frontend/12345.js` | 基礎對戰 |
+| 手牌、牌桌、功能卡預演與結算效果 | `frontend/classic-board.js` | 基礎對戰 |
+| 模式說明、提示、對話框、比分與結果 | `frontend/classic-view.js` | 基礎對戰 |
+| 切換模式與難度、行動版面板、功能卡操作 | `frontend/classic-controls.js` | 基礎對戰 |
+| 數字牌點擊、鍵盤啟用與拖曳 | `frontend/card-input.js` | 基礎對戰與闖關 |
+| 入桌、關主決策時機、回合結算與換關 | `frontend/challenge.js` | 闖關與覺醒戰 |
+| 牌桌、功能卡預演、比分與結果 | `frontend/challenge-board.js` | 闖關與覺醒戰 |
+| 荷官台詞、表情、吐槽、翻牌演出與排程清理 | `frontend/challenge-presentation.js` | 闖關與覺醒戰 |
+| 入座、離桌、選牌、落點與鍵盤操作 | `frontend/challenge-controls.js` | 闖關與覺醒戰 |
 | 關卡起手牌、難度、AI 個性、指定學習來源 | `frontend/challenge-dealers.js` | 採用該設定的關卡 |
 | 起手牌預設、驗證、副本數量 | `frontend/game-decks.js` | 使用這些牌組的模式 |
 | 出牌、功能牌搬移、大小局勝負 | `frontend/game-rules.js` | 共用同一條規則的模式 |
@@ -132,6 +140,9 @@ DealerStrategy.register("first-available", () => ({
 
 執行 `node tests/test_game_rules.js`、`node tests/test_campaign_decks.js`、`node tests/test_challenge_progress.js`、`node tests/test_awakening.js` 與 `node tests/test_computer_strategy_runtime.js` 可檢查上述核心行為。
 
-若本機已有 Chrome 且 Node.js 可載入 `playwright`，執行 `node tests/check_awakening_browser.js` 可用獨立瀏覽器環境測試五桌入口、隱藏庫存、匯出內容、開發跳關、撕牌、雙卡、第四局及演出中斷。這項檢查可另以 `PLAYWRIGHT_CHANNEL` 指定瀏覽器通道，不影響一般 Node.js 測試或網站載入。
+若本機已有 Chrome 且 Node.js 可載入 `playwright`，可以在獨立瀏覽器環境直接開啟本機 HTML 做回歸測試。兩項檢查都支援以 `PLAYWRIGHT_CHANNEL` 指定瀏覽器通道。
+
+- `node tests/check_classic_browser.js` 驗證桌機與手機寬度下的拖曳、切換模式與難度、鍵盤焦點、功能卡預演、關閉視窗、加賽與比分。
+- `node tests/check_awakening_browser.js` 驗證五桌入口、隱藏庫存、匯出內容、開發跳關、撕牌、雙卡、第四局、演出中斷與重複手牌操作。
 
 平衡模擬可執行 `node tests/simulate_awakening.js 10000 12345`。目前版本的 15 組實測結果、限制與建議見[覺醒戰平衡測試](AWAKENING_BALANCE.md)。

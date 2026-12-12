@@ -39,6 +39,11 @@ async function check(browser) {
   };
 
   await page.goto(base);
+  await click("[data-open-rules]:visible");
+  await wait("#rules-dialog:visible");
+  await page.keyboard.press("Escape");
+  await first("#rules-dialog").waitFor({ state: "hidden" });
+  assert.equal(await page.locator("[data-open-rules]:focus").count(), 1);
   const events = page.locator(".stage-card-event");
   assert.equal(await events.count(), 0);
   await page.evaluate(() => {
@@ -171,6 +176,31 @@ async function check(browser) {
   await page.waitForTimeout(2000);
   assert.deepEqual(await discoveries(), {});
   assert.equal(await page.textContent("#opponent-stock"), "JQKJK");
+
+  // 只在這個測試分頁配入重複牌，驗證容器事件仍能辨別拖曳與鍵盤選取的副本。
+  await page.setViewportSize({ width: 1280, height: 844 });
+  await page.goto(base + "?debug=1");
+  await page.evaluate(() => {
+    ChallengeDealers.list[0].deck = {
+      player: { numbers: [1, 1, 3, 4, 5], functions: ["J", "J", "K", "JK"] },
+    };
+  });
+  await click(".stage-card-enter");
+  await click("#intro-start");
+  const ones = page.locator('#hand button[data-value="1"]');
+  await ones.nth(1).dragTo(first("#lanes"));
+  assert.equal(await ones.nth(1).isDisabled(), true);
+  assert.equal(await ones.first().isEnabled(), true);
+  for (let n = 0; n < 4; n++) await first("#hand button:enabled").press("Enter");
+  const jacks = page.locator('#function-hand button[data-card="J"]');
+  await jacks.nth(1).press("Enter");
+  assert.equal(await jacks.first().getAttribute("aria-pressed"), "false");
+  assert.equal(await jacks.nth(1).getAttribute("aria-pressed"), "true");
+  await first(".position-target:focus").press("Enter");
+  await first("#resolve-function:focus").press("Enter");
+  await first("#advance-match:focus").press("Enter");
+  assert.equal(await page.locator("#hand button:enabled").count(), 5);
+  assert.equal(await page.locator("#hand button:focus").count(), 1);
   assert.deepEqual(await snapshot(), before);
   assert.deepEqual(errors, []);
 }

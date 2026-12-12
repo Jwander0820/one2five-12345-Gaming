@@ -56,7 +56,8 @@
 - `frontend/awakened-strategy.js` 註冊維斯帕、莫爾迦、露玖和潔絲塔的覺醒策略。緹可沿用特殊手牌策略。`frontend/challenge-debug.js` 提供本機測試面板。
 - `frontend/challenge.html`：四關起始、第五關隱藏的選關大廳（`#lobby`），單屏對戰舞台（`#arena`）、記分板紋章、獨立尾巴（`#dealer-tail`）、露玖吐槽框與原生 `<dialog>`。
 - `frontend/challenge.css`：完整桌機 `100dvh` 單屏排版、手機直向（`≤760px`）綠桌下移記分板／立牌重排、獨立尾巴與翻牌動畫、`@starting-style` top-layer 轉場與 `prefers-reduced-motion` 支援。
-- `frontend/challenge.js`：管理對戰流程與 `?dealer=<id>` 入口。大廳卡片與自由挑關操作在 `frontend/challenge-lobby.js`，解鎖與 `one2five.campaign.v2` 存檔由 `frontend/challenge-progress.js` 處理。荷官出牌偏好由 `frontend/dealer-strategy.js` 處理，數字相剋與功能牌結算共用 `frontend/game-rules.js`。先過露玖即可由勝利視窗直達潔絲塔。吐槽事件依序顯示，離開或重開會清掉排程。
+- `frontend/challenge.js` 管理對戰流程與 `?dealer=<id>` 入口。大廳卡片與自由挑關操作在 `frontend/challenge-lobby.js`，解鎖與 `one2five.campaign.v2` 存檔由 `frontend/challenge-progress.js` 處理。荷官出牌偏好由 `frontend/dealer-strategy.js` 處理，數字相剋與功能牌結算共用 `frontend/game-rules.js`。先過露玖即可由勝利視窗直達潔絲塔。
+- `frontend/challenge-board.js` 負責牌桌和結算畫面，`frontend/challenge-controls.js` 綁定操作事件，數字牌操作共用 `frontend/card-input.js`。`frontend/challenge-presentation.js` 管理荷官演出與吐槽佇列。離桌或重新發牌時，對局流程會取消演出，並阻止舊局寫入牌譜。
 - `frontend/challenge-history.js`：第一到第五關每次完成大局結算，將雙方出牌順序、結算前的功能牌庫存、所選功能牌與牌路、比分存入此瀏覽器的牌譜。大廳可匯出 JSON。露玖以其中第一到第四關的樣本建立專用觀察，既有通關勝場和基礎模式的統計維持各自的用途。舊通關存檔只有進度，從更新後完成的大局開始累積可回放的牌譜。
 
 ---
