@@ -516,27 +516,14 @@
   // ---- Strategy & game flow ------------------------------------------------
 
   const strategyContext = () => ({
+    ...rules.strategyContext(state.match, state.round),
     mode: "advanced",
     difficulty: activeDealer.difficulty,
-    majorRound: state.match.majorRound,
     firstJoker: activeDealer.algorithm === "rouge" && !progress.discoveries.firstJokerPlayed,
-    cpuBoard: state.round.cpuBoard,
-    playerBoard: state.round.playerBoard,
-    cpuCards: state.match.cpuCards,
-    playerCards: state.match.playerCards,
-    cpuMajorScore: state.match.majorScore.cpu,
-    playerMajorScore: state.match.majorScore.player,
-    minorLead: state.match.minorScore.cpu - state.match.minorScore.player,
   });
 
   const prepareOpponent = () => {
-    state.round.pendingNumber = state.opponent.chooseNumberCard({
-      ...strategyContext(),
-      cpuRemaining: state.round.cpuRemaining,
-      playerRemaining: state.round.playerRemaining,
-      scoreDiff: state.round.scoreDiff,
-      roundIndex: state.round.playerBoard.length,
-    });
+    state.round.pendingNumber = state.opponent.chooseNumberCard(strategyContext());
   };
 
   const selectedFunction = () => ({
@@ -742,48 +729,38 @@
     cutin.hidden = true;
   };
 
-  const settleMajorRound = async (event) => {
-    const playerAction = selectedFunction();
-    if (state.phase !== "function" || !playerAction.card || !playerAction.position) return;
-    const fromKeyboard = event.detail === 0;
-    const match = matchVersion;
-    const cpuActions = state.pendingFunction;
-    const context = strategyContext();
-    const before = { cpuBoard: state.round.cpuBoard, playerBoard: state.round.playerBoard };
-    const after = rules.resolveDisplayBoard(state.round, cpuActions, playerAction);
+  const animateResolution = async ({ context, cpuActions, playerAction, board, order }, version) => {
     setPhase("settling");
     cancelDealerLines();
     functionControls.hidden = true;
     laneViews.forEach((view) => { view.target.hidden = true; });
     // 先移除玩家單卡預演，再依真正的順位移動牌。
-    renderLanes(before.cpuBoard, before.playerBoard);
-    renderTally(before.cpuBoard, before.playerBoard);
+    renderLanes(context.cpuBoard, context.playerBoard);
+    renderTally(context.cpuBoard, context.playerBoard);
     statusEl.textContent = `你選擇 ${moveLabel(playerAction)}，等待${activeDealer.name}翻牌…`;
     await pause(350);
-    if (match !== matchVersion) return;
-    await revealCards(cpuActions, playerAction, match);
-    if (match !== matchVersion) return;
+    if (version !== matchVersion) return;
+    await revealCards(cpuActions, playerAction, version);
+    if (version !== matchVersion) return;
 
-    const order = after.events.map(effectLabel).join(" → ");
     debug?.showOrder(order);
-    for (const [i, step] of after.steps.entries()) {
+    for (const [i, step] of board.steps.entries()) {
       if (debug?.stepping) await debug.waitForStep();
-      if (match !== matchVersion) return;
-      statusEl.textContent = `結算 ${i + 1}/${after.steps.length}　${effectLabel(step.event)}`;
-      renderLanes(step.cpuBoard, step.playerBoard, { settled: before });
+      if (version !== matchVersion) return;
+      statusEl.textContent = `結算 ${i + 1}/${board.steps.length}　${effectLabel(step.event)}`;
+      renderLanes(step.cpuBoard, step.playerBoard, { settled: context });
       renderTally(step.cpuBoard, step.playerBoard);
       showPlacement(step.event, step.event.side);
       table.classList.remove("is-settling");
       void table.offsetWidth;
       table.classList.add("is-settling");
       await pause(590);
-      if (match !== matchVersion) return;
+      if (version !== matchVersion) return;
       if (step.event.side === "cpu" && context.firstJoker) progress.discover("firstJokerPlayed");
     }
+  };
 
-    const { cpuWins, playerWins, roundWinner, winner } = rules.finishMajorRound(
-      state.match, after, cpuActions, playerAction,
-    );
+  const recordRound = ({ context, cpuActions, playerAction, board }, { cpuWins, playerWins, roundWinner, winner }) => {
     state.played.push(...cpuActions.map((action) => ({ ...action, round: state.match.majorRound })));
     const record = {
       id: `${state.matchId}.${state.match.majorRound}`,
@@ -795,7 +772,7 @@
       deal: state.match.deal,
       context: { ...context, useCampaignHistory: Boolean(state.opponent.useCampaignHistory) },
       cpuActions,
-      events: after.events,
+      events: board.events,
       playerAction,
       cpuWins,
       playerWins,
@@ -803,85 +780,102 @@
     history.saveRound(record);
     state.opponent.observe?.(record);
     state.majorResults.push(roundWinner);
-    setPhase(winner === null ? "between" : "finished");
-    renderMatch();
-    renderMatchPoint();
+    if (winner === -1) progress.recordWin(activeDealer.id, state.match.majorScore, activeDealer.awakened);
+  };
 
+  const matchNavigation = (winner) => {
+    const { name, stageLabel, awakened } = activeDealer;
+    if (winner !== "player") {
+      const title = winner === "cpu" ? `${name}守下這張牌桌` : "全場平手";
+      return { title, button: "再戰一場", action: "rematch" };
+    }
+    if (awakened) return { title: `覺醒通關！你擊敗了${name}`, button: "再戰覺醒", action: "rematch" };
+
+    const next = catalog.nextAfter(activeDealer);
+    if (next?.isExtraStage) {
+      return {
+        title: `${stageLabel} 通關！⚠️ 不速之客踹門亂入——`,
+        button: `迎戰 EXTRA 亂入：${next.name}`, action: "nextStage",
+      };
+    }
+    if (next) {
+      return {
+        title: `${stageLabel} 通關！解鎖「${next.name}」`,
+        button: `前往 ${next.stageLabel}：${next.name}`, action: "nextStage",
+      };
+    }
+    const title = progress.allCleared(catalog.list) ? "五號館全五關制霸！" : `${stageLabel} 通關！你擊退了亂入者`;
+    return { title, button: `再戰${name}`, action: "rematch" };
+  };
+
+  const renderRoundResult = ({ cpuActions, playerAction, order }, { cpuWins, playerWins, roundWinner, winner }) => {
+    const { majorRound, majorScore, minorScore } = state.match;
+    const finished = winner !== null;
+    const outcome = finished ? (winner < 0 ? "player" : winner > 0 ? "cpu" : "tie") : roundWinner;
+    const seal = seals[outcome];
     const placements = `你：${moveLabel(playerAction)}｜${activeDealer.name}：${cpuActions.map(moveLabel).join("、")}。`;
-
-    let seal = seals[roundWinner];
-    let title = {
-      player: `你拿下第 ${state.match.majorRound} 大局`,
-      cpu: `${activeDealer.name}拿下第 ${state.match.majorRound} 大局`,
-      tie: `第 ${state.match.majorRound} 大局平手`,
-    }[roundWinner];
-    let detail = `${placements}本大局 ${playerWins} 比 ${cpuWins}。`;
-    let nextActionMode = "nextRound";
-
-    if (winner === null) {
-      say(
-        { player: "roundPlayer", cpu: "roundCpu", tie: "roundTie" }[roundWinner],
-        { player: "annoyed", cpu: "smug", tie: "thinking" }[roundWinner],
-        { player: "hit", cpu: "gloat", tie: "" }[roundWinner],
-      );
-      advanceButton.textContent = `開始第 ${state.match.majorRound + 1} 大局`;
-      resultLobbyBtn.hidden = true;
-    } else {
-      const matchWinner = winner < 0 ? "player" : winner > 0 ? "cpu" : "tie";
-      seal = seals[matchWinner];
+    resultLobbyBtn.hidden = !finished;
+    if (finished) {
+      const { title, button, action } = matchNavigation(outcome);
       majorRoundEl.textContent = "對局結束";
-
-      if (matchWinner === "player") {
-        progress.recordWin(activeDealer.id, state.match.majorScore, activeDealer.awakened);
-        const nextStage = activeDealer.awakened ? null : catalog.nextAfter(activeDealer);
-        if (activeDealer.awakened) {
-          title = `覺醒通關！你擊敗了${activeDealer.name}`;
-          advanceButton.textContent = "再戰覺醒";
-        } else if (nextStage?.isExtraStage) {
-          title = `${activeDealer.stageLabel} 通關！⚠️ 不速之客踹門亂入——`;
-          advanceButton.textContent = `迎戰 EXTRA 亂入：${nextStage.name}`;
-        } else if (activeDealer.isExtraStage) {
-          title = progress.allCleared(catalog.list) ? "五號館全五關制霸！" : `${activeDealer.stageLabel} 通關！你擊退了亂入者`;
-          advanceButton.textContent = `再戰${activeDealer.name}`;
-        } else if (nextStage) {
-          title = `${activeDealer.stageLabel} 通關！解鎖「${nextStage.name}」`;
-          advanceButton.textContent = `前往 ${nextStage.stageLabel}：${nextStage.name}`;
-        }
-        nextActionMode = nextStage ? "nextStage" : "rematch";
-      } else if (matchWinner === "cpu") {
-        title = `${activeDealer.name}守下這張牌桌`;
-        advanceButton.textContent = "再戰一場";
-        nextActionMode = "rematch";
-      } else {
-        title = "全場平手";
-        advanceButton.textContent = "再戰一場";
-        nextActionMode = "rematch";
-      }
-
-      detail = state.match.majorScore.player === state.match.majorScore.cpu
-        ? `${placements}大局 ${state.match.majorScore.player}:${state.match.majorScore.cpu}，累計勝路 ${state.match.minorScore.player}:${state.match.minorScore.cpu}。`
-        : `${placements}最終大局比分 ${state.match.majorScore.player} 比 ${state.match.majorScore.cpu}。`;
-
-      say(
-        { player: "matchPlayer", cpu: "matchCpu", tie: "matchTie" }[matchWinner],
-        { player: "pleased", cpu: "smug", tie: "surprised" }[matchWinner],
-        { player: "hit", cpu: "gloat", tie: "" }[matchWinner],
-      );
-      resultLobbyBtn.hidden = false;
+      resultTitle.textContent = title;
+      advanceButton.textContent = button;
+      advanceButton.dataset.action = action;
+      resultDetail.textContent = majorScore.player === majorScore.cpu
+        ? `${placements}大局 ${majorScore.player}:${majorScore.cpu}，累計勝路 ${minorScore.player}:${minorScore.cpu}。`
+        : `${placements}最終大局比分 ${majorScore.player} 比 ${majorScore.cpu}。`;
+      say(...{
+        player: ["matchPlayer", "pleased", "hit"],
+        cpu: ["matchCpu", "smug", "gloat"],
+        tie: ["matchTie", "surprised", ""],
+      }[outcome]);
+    } else {
+      resultTitle.textContent = {
+        player: `你拿下第 ${majorRound} 大局`,
+        cpu: `${activeDealer.name}拿下第 ${majorRound} 大局`,
+        tie: `第 ${majorRound} 大局平手`,
+      }[outcome];
+      advanceButton.textContent = `開始第 ${majorRound + 1} 大局`;
+      advanceButton.dataset.action = "nextRound";
+      resultDetail.textContent = `${placements}本大局 ${playerWins} 比 ${cpuWins}。`;
+      say(...{
+        player: ["roundPlayer", "annoyed", "hit"],
+        cpu: ["roundCpu", "smug", "gloat"],
+        tie: ["roundTie", "thinking", ""],
+      }[outcome]);
     }
 
-    advanceButton.dataset.action = nextActionMode;
     resultSeal.textContent = seal.glyph;
     resultSeal.dataset.tone = seal.tone;
-    resultTitle.textContent = title;
-    resultDetail.textContent = detail;
     statusEl.textContent = cpuActions.length > 1 ? `觸發順序　${order}` : "";
     roundResult.hidden = false;
     arena.dataset.outcome = seal.tone;
     resultSeal.style.animation = "none";
     void resultSeal.offsetWidth;
     resultSeal.style.animation = "";
-    if (fromKeyboard) advanceButton.focus();
+  };
+
+  const settleMajorRound = async (event) => {
+    if (state.phase !== "function") return;
+    const playerAction = selectedFunction();
+    if (!rules.validActions([playerAction], state.match.playerCards)) return;
+    const version = matchVersion;
+    const cpuActions = state.pendingFunction;
+    const context = strategyContext();
+    const board = rules.resolveDisplayBoard(context, cpuActions, playerAction);
+    const order = board.events.map(effectLabel).join(" → ");
+    const resolution = { context, cpuActions, playerAction, board, order };
+
+    await animateResolution(resolution, version);
+    // 演出中離桌或重新發牌時，舊局不能扣牌、寫入牌譜或改變新桌。
+    if (version !== matchVersion) return;
+    const result = rules.finishMajorRound(state.match, board, cpuActions, playerAction);
+    recordRound(resolution, result);
+    setPhase(result.winner === null ? "between" : "finished");
+    renderMatch();
+    renderMatchPoint();
+    renderRoundResult(resolution, result);
+    if (event.detail === 0) advanceButton.focus();
   };
 
   const buildLanes = () => {

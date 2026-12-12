@@ -77,6 +77,24 @@ for (const first of moves) {
 }
 assert.equal(combos.size, 10);
 
+// 直接枚舉每張實體牌的五個落點，核對合併相同回覆後的平均勝路差。
+const defender = opponent(vesper);
+for (const playerCards of [["JK", "JK"], ["J", "J"], ["J", "J", "K", "JK", "JK"]]) {
+  const replies = playerCards.flatMap((card) => moves.filter((move) => move.card === card));
+  let candidates;
+  defender.chooseFunctionAction({
+    ...contextFor(vesper), playerCards, inspect: (rows) => { candidates = rows; },
+  }, () => 0);
+  for (const { actions, mean } of candidates) {
+    const total = replies.reduce((sum, reply) => {
+      const { cpuBoard, playerBoard } = resolve(actions, reply);
+      const { cpuWins, playerWins } = rules.countBoardResult(cpuBoard, playerBoard);
+      return sum + cpuWins - playerWins;
+    }, 0);
+    assert(Math.abs(mean - total / replies.length) < 1e-12, `${playerCards} 的回覆權重不符`);
+  }
+}
+
 // 露玖只能丟棄自己的 JK；玩家出牌不受影響。
 assert.deepEqual(resolve([discard]), start);
 assert.deepEqual(resolve([discard], jk), { cpuBoard: start.playerBoard, playerBoard: start.cpuBoard });
@@ -93,6 +111,9 @@ const forceNumbers = { ...ctx, cpuRemaining: [3, 5], playerRemaining: [4, 5], fi
 assert.equal(reader.chooseNumberCard(forceNumbers, () => 0), 3);
 let rate;
 const sample = { stageId: "rouge", stagePhase: 2, context: ctx, playerAction: jk };
+const forced = { ...ctx, playerCards: ["JK", "JK"] };
+reader.observe({ ...sample, context: forced });
+assert.equal(reader.readingPlayer(), false);
 for (let i = 0; i < 12; i++) reader.observe(sample);
 const inspect = (rows) => { rate = rows[0].rate; };
 reader.chooseFunctionAction({ ...ctx, inspect });
@@ -101,6 +122,10 @@ reader.chooseFunctionAction({ ...ctx, playerMajorScore: 1, inspect });
 assert.equal(rate, 0.25);
 reader.chooseFunctionAction({ ...ctx, playerCards: ["JK"], inspect });
 assert.equal(rate, 1);
+reader.chooseFunctionAction({ ...forced, inspect });
+assert.equal(rate, 1);
+reader.chooseFunctionAction({ ...ctx, playerCards: ["JK", "J", "K", "JK"], inspect });
+assert.equal(rate, 14 / 16);
 
 // 同樣是首局，盤面不同時能分別選擇單卡或雙卡，與劇情進度無關。
 const fifth = newMatch(jesta);

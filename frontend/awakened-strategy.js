@@ -2,32 +2,26 @@
 (() => {
   const rules = window.GameRules;
   const { register } = window.DealerStrategy;
+  const { chooseBest, chooseNumberCard } = window.HandStrategy;
   const action = (card, position, effect = "activate") => ({ card, position, effect });
+  const laneCount = rules.numberCards.length;
   const placements = (cards) => [...new Set(cards)].flatMap((card) =>
-    Array.from({ length: card === "JK" ? 1 : 5 }, (_, i) => action(card, i + 1)));
+    Array.from({ length: card === "JK" ? 1 : laneCount }, (_, i) => action(card, i + 1)));
 
-  const pickBest = (items, score, rng) => {
-    let best = -Infinity;
-    const tied = [];
-    for (const item of items) {
-      const value = score(item);
-      if (value > best) {
-        tied.length = 0;
-        best = value;
-      }
-      if (value === best) tied.push(item);
-    }
-    return tied[Math.floor(rng() * tied.length)];
-  };
-
-  // 玩家各種功能牌等機率，JK 只需算一次。每種牌內再均分落點。
-  const repliesFor = (context, jokerRate) => {
-    const cards = context.playerCards;
-    const jk = jokerRate ?? (cards.includes("JK") ? 1 / cards.length : 0);
-    const others = cards.length - Number(cards.includes("JK"));
-    return placements(cards).map((reply) => ({
-      reply, probability: reply.card === "JK" ? jk : (1 - jk) / others / 5,
+  // 每張實體牌等機率。合併相同回覆時保留副本權重，JK 只算一個落點。
+  const replyDistribution = ({ playerCards }, sample) => {
+    const copies = new Map();
+    for (const card of playerCards) copies.set(card, (copies.get(card) ?? 0) + 1);
+    const jokers = copies.get("JK") ?? 0;
+    const others = playerCards.length - jokers;
+    const prior = jokers / playerCards.length;
+    // 露玖有觀察資料且玩家可選擇是否出 JK 時，以四筆假想觀察平滑。
+    const rate = sample && jokers > 0 && others > 0
+      ? (sample.flips + 4 * prior) / (sample.count + 4) : prior;
+    const replies = placements(playerCards).map((reply) => ({
+      reply, probability: reply.card === "JK" ? rate : (1 - rate) * copies.get(reply.card) / others / laneCount,
     }));
+    return { replies, rate };
   };
 
   const evaluate = (context, actions, replies) => {
@@ -55,13 +49,13 @@
 
   const choose = (context, options, rng) => {
     context.inspect?.(options);
-    return pickBest(options, (option) => Math.round(option.score * 1e7), rng).actions;
+    return chooseBest(options, (option) => Math.round(option.score * 1e7), rng).actions;
   };
 
   register("vesper", () => ({
-    chooseNumberCard: window.HandStrategy.chooseNumberCard,
+    chooseNumberCard,
     chooseFunctionAction(context, rng = Math.random) {
-      const replies = repliesFor(context);
+      const { replies } = replyDistribution(context);
       const options = placements(context.cpuCards).map((move) => {
         const value = evaluate(context, [move], replies);
         return { ...value, score: value.worst * 12 + value.mean };
@@ -74,13 +68,13 @@
     chooseNumberCard({ cpuBoard, playerBoard, cpuRemaining, playerRemaining }, rng = Math.random) {
       // K 必須用掉。若先前都贏了，就要計入交換最弱一路的代價。
       const previous = cpuBoard.map((card, i) => rules.roundPayoff(card, playerBoard[i]));
-      return pickBest(cpuRemaining, (card) => playerRemaining.reduce((sum, other) => {
+      return chooseBest(cpuRemaining, (card) => playerRemaining.reduce((sum, other) => {
         const margin = rules.roundPayoff(card, other);
         return sum + margin - 2 * Math.min(margin, ...previous);
       }, 0), rng);
     },
     chooseFunctionAction(context, rng = Math.random) {
-      const replies = repliesFor(context);
+      const { replies } = replyDistribution(context);
       const options = placements(context.cpuCards).map((move) => {
         const value = evaluate(context, [move], replies);
         return { ...value, score: 1000 * value.result + value.mean };
@@ -99,7 +93,7 @@
     const samples = new Map();
     const observe = ({ stageId, context, playerAction }) => {
       if (!dealer.historyStages.includes(stageId) || !context.playerCards.includes("JK") ||
-          context.playerCards.length === 1) return;
+          context.playerCards.every((card) => card === "JK")) return;
       const key = situation(context);
       const sample = samples.get(key) ?? { flips: 0, count: 0 };
       sample.count++;
@@ -107,26 +101,18 @@
       samples.set(key, sample);
     };
     history.listRounds().forEach(observe);
-    const jokerRate = (context) => {
-      if (!context.playerCards.includes("JK")) return 0;
-      if (context.playerCards.length === 1) return 1;
-      const sample = samples.get(situation(context));
-      // 以四筆等機率假想觀察作平滑，避免單次操作決定整個預測。
-      return ((sample?.flips ?? 0) + 4 / context.playerCards.length) / ((sample?.count ?? 0) + 4);
-    };
     return {
       observe,
       readingPlayer: () => samples.size > 0,
       chooseNumberCard(context, rng = Math.random) {
         const { cpuRemaining, playerRemaining, scoreDiff } = context;
-        return pickBest(cpuRemaining, (card) => playerRemaining.reduce((sum, other) => {
+        return chooseBest(cpuRemaining, (card) => playerRemaining.reduce((sum, other) => {
           const diff = scoreDiff + rules.roundPayoff(card, other);
           return sum + (context.firstJoker ? -diff : Math.abs(diff));
         }, 0), rng);
       },
       chooseFunctionAction(context, rng = Math.random) {
-        const rate = jokerRate(context);
-        const replies = repliesFor(context, rate);
+        const { replies, rate } = replyDistribution(context, samples.get(situation(context)));
         const options = (context.firstJoker ? ["activate"] : ["activate", "discard"]).map((effect) => {
           const value = evaluate(context, [action("JK", 1, effect)], replies);
           return { ...value, rate, score: 10 * value.match + 3 * value.result + value.mean };
@@ -168,9 +154,9 @@
   };
 
   register("jesta", () => ({
-    chooseNumberCard: window.HandStrategy.chooseNumberCard,
+    chooseNumberCard,
     chooseFunctionAction(context, rng = Math.random) {
-      const replies = repliesFor(context);
+      const { replies } = replyDistribution(context);
       const saveCards = context.majorRound < 4 && !context.playerMajorScore && !context.cpuMajorScore;
       const options = jestaMoves(context.cpuCards).map(({ actions, reserve }) => {
         const value = evaluate(context, actions, replies);

@@ -1,28 +1,24 @@
-import random
+import unittest
+from collections import Counter
+from itertools import permutations, product
 
 from backend import game_logic
 
 
-def generate_test_case():
-    player1 = random.sample(range(1, 6), 5)
-    player2 = random.sample(range(1, 6), 5)
-    return player1, player2
+class TestProbability(unittest.TestCase):
+    def test_all_basic_game_outcomes(self):
+        orders = permutations(range(1, 6))
+        outcomes = Counter(
+            game_logic.process_game_result(first, second)
+            for first, second in product(orders, repeat=2)
+        )
+        # 雙方各有 120 種出牌順序，勝率各為 11/30，和局率為 4/15。
+        self.assertEqual(outcomes, {
+            "Player 1 wins": 5280,
+            "Player 2 wins": 5280,
+            "It's a tie": 3840,
+        })
 
 
-player1_wins = 0
-player2_wins = 0
-ties = 0
-
-for i in range(100000):
-    player1, player2 = generate_test_case()
-    result = game_logic.process_game_result(player1, player2)
-    if result == "Player 1 wins":
-        player1_wins += 1
-    elif result == "Player 2 wins":
-        player2_wins += 1
-    else:
-        ties += 1
-
-print("Player 1 wins:", player1_wins)
-print("Player 2 wins:", player2_wins)
-print("Ties:", ties)
+if __name__ == '__main__':
+    unittest.main()

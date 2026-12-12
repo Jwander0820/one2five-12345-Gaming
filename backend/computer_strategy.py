@@ -617,6 +617,15 @@ def opponent_counter_weight(observations: Mapping[str, Any] | None = None) -> fl
     return (1.0 - confidence) * float(profile["opponent_weight"]) + confidence * learned
 
 
+def _match_result(cpu_major: int, player_major: int, major_round: int, minor_lead: int) -> int | None:
+    """Return the CPU result after scoring a round, or None if another round is needed."""
+    if cpu_major < 2 and player_major < 2:
+        if major_round < 3 or (major_round == 3 and cpu_major == player_major):
+            return None
+    lead = cpu_major - player_major if cpu_major != player_major else minor_lead
+    return (lead > 0) - (lead < 0)
+
+
 def _match_after(cpu_major: int, player_major: int, major_round: int,
                  minor_lead: int, major: int) -> tuple[bool, float]:
     """Return (match finished, CPU equity in [-1, 1]) once a major round resolves.
@@ -625,9 +634,10 @@ def _match_after(cpu_major: int, player_major: int, major_round: int,
     """
     cpu = cpu_major + (1 if major > 0 else 0)
     player = player_major + (1 if major < 0 else 0)
+    result = _match_result(cpu, player, major_round, minor_lead)
+    if result is not None:
+        return True, float(result)
     sign = (minor_lead > 0) - (minor_lead < 0)
-    if cpu >= 2 or player >= 2 or (major_round >= 3 and cpu != player) or major_round >= 4:
-        return True, float((cpu > player) - (cpu < player) or sign)
     return False, _match_equity(cpu, player, major_round + 1, sign)
 
 
@@ -1452,38 +1462,34 @@ def simulate_advanced(
     for _ in range(games):
         cpu_functions = list(FUNCTION_CARDS)
         player_functions = list(FUNCTION_CARDS)
-        cpu_major = player_major = cpu_minor = player_minor = 0
+        cpu_major = player_major = minor_lead = 0
         major_round = 1
 
         while True:
             scores = {"cpu_major_score": cpu_major, "player_major_score": player_major,
-                      "minor_lead": cpu_minor - player_minor}
+                      "minor_lead": minor_lead}
             cpu_board, player_board = _play_numbers(player, difficulty, observations, rng, {
                 "cpu_cards": cpu_functions, "player_cards": player_functions, **scores,
             })
-            match = _match_context(cpu_functions, cpu_major, player_major, cpu_minor - player_minor)
+            match = _match_context(cpu_functions, cpu_major, player_major, minor_lead)
             policy = None
             if difficulty == "expert":
                 policy = lambda: expert_function_distribution(  # noqa: E731
-                    cpu_board, player_board, cpu_functions, player_functions, cpu_major,
-                    observations, player_major_score=player_major,
-                    minor_lead=cpu_minor - player_minor,
+                    cpu_board, player_board, cpu_functions, player_functions,
+                    observations=observations, **scores,
                 )
             player_action = player.function(
                 cpu_board, player_board, cpu_functions, player_functions, match, policy,
             )
             cpu_action = choose_function_action(
-                cpu_board, player_board, cpu_functions, player_functions, cpu_major,
-                difficulty, observations, rng,
-                player_major_score=player_major, minor_lead=cpu_minor - player_minor,
+                cpu_board, player_board, cpu_functions, player_functions,
+                difficulty=difficulty, observations=observations, rng=rng, **scores,
             )
             resolved_cpu, resolved_player = resolve_function_actions(
                 cpu_board, player_board, cpu_action, player_action,
             )
-            payoffs = [round_payoff(cpu, card) for cpu, card in zip(resolved_cpu, resolved_player)]
-            cpu_minor += sum(value > 0 for value in payoffs)
-            player_minor += sum(value < 0 for value in payoffs)
-            diff = sum(payoffs)
+            diff = board_score_diff(resolved_cpu, resolved_player)
+            minor_lead += diff
             cpu_major += diff > 0
             player_major += diff < 0
 
@@ -1495,20 +1501,14 @@ def simulate_advanced(
             cpu_functions.remove(cpu_action[0])
             player_functions.remove(player_action[0])
 
-            done_by_score = cpu_major >= 2 or player_major >= 2
-            tie_after_three = major_round >= 3 and cpu_major == player_major
-            if done_by_score or (major_round >= 3 and not tie_after_three) or major_round == 4:
+            result = _match_result(cpu_major, player_major, major_round, minor_lead)
+            if result is not None:
                 break
             major_round += 1
 
-        if cpu_major > player_major or (
-            cpu_major == player_major and cpu_minor > player_minor
-        ):
-            cpu_match_wins += 1
-        elif player_major > cpu_major or player_minor > cpu_minor:
-            player_match_wins += 1
-        else:
-            draws += 1
+        cpu_match_wins += result > 0
+        player_match_wins += result < 0
+        draws += result == 0
 
     return _summary(games, cpu_match_wins, player_match_wins, draws)
 
@@ -1595,10 +1595,13 @@ def _build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Iterable[str] | None = None) -> int:
-    args = _build_parser().parse_args(argv)
+    parser = _build_parser()
+    args = parser.parse_args(argv)
     if not args.export and args.simulate is None:
-        _build_parser().print_help()
+        parser.print_help()
         return 0
+    if args.simulate is not None and args.simulate < 0:
+        parser.error("--simulate must be non-negative")
     if args.export:
         print(export_policy(args.export))
     if args.simulate is not None:

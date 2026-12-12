@@ -11,10 +11,17 @@
     Array.isArray(available) && decks.containsCards(initial.functions, available) &&
     rules.validActions(actions, available, play);
 
+  const sameEvents = (saved, actual) => Array.isArray(saved) && saved.length === actual.length &&
+    actual.every((event, index) => {
+      const { side, card, position, order, effect = "activate" } = saved[index] ?? {};
+      return side === event.side && card === event.card && position === event.position &&
+        order === event.order && effect === (event.effect ?? "activate");
+    });
+
   const normalize = (round) => {
     const deal = round?.deal ?? decks.standard;
     const context = round?.context;
-    const cpuActions = round?.cpuActions ?? [round?.cpuAction];
+    const moves = round?.cpuActions ?? [round?.cpuAction];
     const play = round?.stagePhase === 2
       ? window.ChallengeDealers?.byId(round.stageId)?.phase2?.functionPlay
       : undefined;
@@ -22,21 +29,16 @@
         !Number.isFinite(round.recordedAt) || !decks.isDeal(deal) ||
         !isNumberOrder(context?.cpuBoard, deal.cpu.numbers) ||
         !isNumberOrder(context?.playerBoard, deal.player.numbers) ||
-        !validHand(cpuActions, context.cpuCards, deal.cpu, play) ||
+        !validHand(moves, context.cpuCards, deal.cpu, play) ||
         !validHand([round.playerAction], context.playerCards, deal.player) ||
         ![context.cpuMajorScore, context.playerMajorScore, context.minorLead].every(Number.isInteger)) return null;
     // 舊牌譜只記一張牌。由原始盤面重算，避免接收順序或比分不一致的新牌譜。
-    const events = [];
-    const board = rules.resolveFunctionActions(context.cpuBoard, context.playerBoard, cpuActions,
-      round.playerAction, (side, action, affected, cpu, player, slot) => {
-        const event = { side, ...action };
-        if (side === "cpu") event.order = slot + 1;
-        events.push(event);
-      });
-    const { cpuWins, playerWins } = rules.countBoardResult(board.cpuBoard, board.playerBoard);
+    const cpuActions = moves.map(({ card, position, effect = "activate" }) => ({ card, position, effect }));
+    const { cpuBoard, playerBoard, events } = rules.resolveFunctionEvents(context, cpuActions, round.playerAction);
+    const { cpuWins, playerWins } = rules.countBoardResult(cpuBoard, playerBoard);
     if ((round.cpuWins !== undefined && round.cpuWins !== cpuWins) ||
         (round.playerWins !== undefined && round.playerWins !== playerWins) ||
-        (round.events && JSON.stringify(round.events) !== JSON.stringify(events))) return null;
+        (round.events !== undefined && !sameEvents(round.events, events))) return null;
     return { ...round, cpuActions, events };
   };
 

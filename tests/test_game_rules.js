@@ -26,6 +26,25 @@ assert.deepEqual(round.cpuRemaining, []);
 assert.equal(round.scoreDiff, 0);
 assert.deepEqual(rules.countBoardResult([5, 4], [1, 2]), { playerWins: 2, cpuWins: 0, draws: 0 });
 
+// 策略只能看決策當下的牌，下一手或結算後的庫存不可回寫舊快照。
+const observedMatch = rules.createMatch();
+const observedRound = rules.createNumberRound();
+observedRound.pendingNumber = 5;
+const opening = rules.strategyContext(observedMatch, observedRound);
+assert.equal("pendingNumber" in opening, false);
+rules.playNumber(observedRound, 1);
+assert.deepEqual(opening.cpuBoard, []);
+assert.deepEqual(opening.playerRemaining, [1, 2, 3, 4, 5]);
+const nextTurn = rules.strategyContext(observedMatch, observedRound);
+assert.equal(nextTurn.roundIndex, 1);
+assert.equal(nextTurn.scoreDiff, -1);
+assert.deepEqual(nextTurn.cpuRemaining, [1, 2, 3, 4]);
+const decision = rules.strategyContext(observedMatch, round);
+assert.equal("playerRemaining" in decision, false);
+assert.equal("roundIndex" in decision, false);
+decision.cpuCards.pop();
+assert.deepEqual(observedMatch.cpuCards, ["J", "Q", "K", "JK"]);
+
 // J 從第一路交換到第五路，接著 K 把那張玩家牌換到電腦一側。
 const playerJ = { card: "J", position: 1 };
 const cpuK = { card: "K", position: 5 };

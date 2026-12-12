@@ -57,8 +57,7 @@ for (const value of match.deal.player.numbers) {
   assert.ok(GameRules.playNumber(round, value));
 }
 assert.deepEqual(round.playerBoard, [1, 1, 3, 4, 6]);
-const context = { cpuBoard: round.cpuBoard, playerBoard: round.playerBoard,
-  cpuCards: match.cpuCards, playerCards: match.playerCards, cpuMajorScore: 0, playerMajorScore: 0, minorLead: 0 };
+const context = GameRules.strategyContext(match, round);
 const cpuAction = opponent.chooseFunctionAction(context, () => 0);
 const playerAction = { card: "JK", position: 3 };
 assert.equal(cpuAction.card, "J");
@@ -74,9 +73,21 @@ assert.deepEqual(ChallengeHistory.listRounds(), [ChallengeHistory.normalize(reco
 ChallengeHistory.saveRound({ ...record, id: "invalid", context: { ...context, cpuCards: ["Q"] } });
 const legacy = { id: "legacy", recordedAt: 2, stageId: "fixture", cpuAction, playerAction,
   context: { ...context, ...tiedBoard, cpuCards: standard.cpuCards, playerCards: standard.playerCards } };
-ChallengeHistory.saveRound(legacy);
+// 模擬未經新版 saveRound 處理的舊存檔。
+saved.set("one2five.campaign.round.v1.legacy", JSON.stringify(legacy));
 assert.deepEqual(ChallengeHistory.listRounds(), [record, legacy].map(ChallengeHistory.normalize));
-assert.deepEqual(ChallengeHistory.listRounds()[1].cpuActions, [cpuAction]);
+const migrated = ChallengeHistory.forExport(ChallengeHistory.listRounds()).rounds[1];
+assert.deepEqual(migrated.cpuActions, [{ ...cpuAction, effect: "activate" }]);
+assert.deepEqual(ChallengeHistory.normalize(migrated), migrated);
+assert.deepEqual(JSON.parse(saved.get("one2five.campaign.round.v1.legacy")), legacy);
+
+// JSON 物件的欄位順序不影響牌譜，出牌順序、落點與效果仍須逐一核對。
+const reordered = migrated.events.map((event) => Object.fromEntries(Object.entries(event).reverse()));
+assert.deepEqual(ChallengeHistory.normalize({ ...migrated, events: reordered }), migrated);
+assert.equal(ChallengeHistory.normalize({ ...migrated, events: [...reordered].reverse() }), null);
+for (const change of [{ position: 0 }, { effect: "discard" }, { effect: null }, { order: 2 }, { side: "player" }]) {
+  assert.equal(ChallengeHistory.normalize({ ...migrated, events: [{ ...reordered[0], ...change }, reordered[1]] }), null);
+}
 
 // 只讓符合關卡範圍與標準牌組的牌譜進入原學習器，讀取時不依賴當前關卡的配牌。
 const replayed = [];

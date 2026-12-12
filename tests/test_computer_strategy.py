@@ -1,8 +1,10 @@
+import json
 import random
 import unittest
-import json
-from pathlib import Path
+from contextlib import redirect_stderr
+from io import StringIO
 from itertools import permutations
+from pathlib import Path
 
 from backend import computer_strategy as strategy
 
@@ -517,6 +519,13 @@ class TestComputerStrategy(unittest.TestCase):
                 100, "expert", 9309, player_sequence=sequence, fixed_numbers=True,
             )
             self.assertGreater(result["cpuWinRate"], 0.80, (sequence, result))
+
+    def test_simulation_cli_rejects_negative_game_counts(self):
+        errors = StringIO()
+        with redirect_stderr(errors), self.assertRaises(SystemExit) as error:
+            strategy.main(["--simulate", "-5", "--benchmark", "basic-random"])
+        self.assertEqual(error.exception.code, 2)
+        self.assertIn("--simulate must be non-negative", errors.getvalue())
 
     def test_headless_benchmark_suite_covers_every_mode(self):
         report = strategy.simulate_benchmark_suite(3, 123)

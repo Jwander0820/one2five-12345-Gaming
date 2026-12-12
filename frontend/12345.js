@@ -27,16 +27,12 @@ const state = {
   mode: MODE.BASIC,
   difficulty: loadDifficulty(),
   round: rules.createNumberRound(),
-  scoreboard: {
-    cpu: { win: 0, lose: 0, draw: 0 },
-    player: { win: 0, lose: 0, draw: 0 },
-  },
+  playerRecord: { win: 0, lose: 0, draw: 0 },
   match: rules.createMatch(),
   advanced: {
     selectedCard: null,
     selectedPos: null,
     modalOpen: false,
-    awaitingNext: false,
     matchFinished: false,
     pendingCpuAction: null,
   },
@@ -187,13 +183,7 @@ const updateObservationStatus = () => {
 };
 
 const strategyContext = () => ({
-  cpuBoard: state.round.cpuBoard,
-  playerBoard: state.round.playerBoard,
-  cpuCards: state.match.cpuCards,
-  playerCards: state.match.playerCards,
-  cpuMajorScore: state.match.majorScore.cpu,
-  playerMajorScore: state.match.majorScore.player,
-  minorLead: state.match.minorScore.cpu - state.match.minorScore.player,
+  ...rules.strategyContext(state.match, state.round),
   difficulty: state.difficulty,
   mode: state.mode,
 });
@@ -204,13 +194,7 @@ const prepareComputerNumberCard = () => {
     return;
   }
   const strategicCard = strategyAvailable()
-    ? window.ComputerStrategy.chooseNumberCard({
-        cpuRemaining: state.round.cpuRemaining,
-        playerRemaining: state.round.playerRemaining,
-        scoreDiff: state.round.scoreDiff,
-        roundIndex: state.round.playerBoard.length,
-        ...strategyContext(),
-      })
+    ? window.ComputerStrategy.chooseNumberCard(strategyContext())
     : null;
   state.round.pendingNumber = state.round.cpuRemaining.includes(strategicCard)
     ? strategicCard
@@ -225,12 +209,7 @@ const prepareComputerFunctionAction = () => {
   const strategicAction = strategyAvailable()
     ? window.ComputerStrategy.chooseFunctionAction(strategyContext())
     : null;
-  const isLegal = strategicAction
-    && state.match.cpuCards.includes(strategicAction.card)
-    && Number.isInteger(strategicAction.position)
-    && strategicAction.position >= 1
-    && strategicAction.position <= TOTAL_ROUNDS;
-  state.advanced.pendingCpuAction = isLegal
+  state.advanced.pendingCpuAction = rules.validActions([strategicAction], state.match.cpuCards)
     ? strategicAction
     : { card: randomChoice(state.match.cpuCards), position: Math.floor(Math.random() * TOTAL_ROUNDS) + 1 };
 };
@@ -244,11 +223,8 @@ const resultLabel = (result) => {
 const isAdvancedResolutionVisible = () =>
   state.mode === MODE.ADVANCED && state.round.playerBoard.length === TOTAL_ROUNDS;
 
-const isAdvancedRoundSettled = () =>
-  isAdvancedResolutionVisible() && (state.advanced.awaitingNext || state.advanced.matchFinished);
-
 const isInteractionLocked = () =>
-  state.mode === MODE.ADVANCED && (state.advanced.awaitingNext || state.advanced.matchFinished);
+  state.mode === MODE.ADVANCED && state.match.settledRound === state.match.majorRound;
 
 const clearAdvancedSelection = () => {
   state.advanced.selectedCard = null;
@@ -256,7 +232,7 @@ const clearAdvancedSelection = () => {
 };
 
 const openAdvancedModal = () => {
-  if (!isAdvancedResolutionVisible() || isAdvancedRoundSettled()) return;
+  if (!isAdvancedResolutionVisible() || isInteractionLocked()) return;
   state.advanced.modalOpen = true;
 };
 
@@ -525,11 +501,16 @@ const updateRoundProgress = () => {
   roundProgress.textContent = `回合 ${state.round.playerBoard.length} / ${TOTAL_ROUNDS}`;
 };
 
+const playerTone = (cpuLead) => cpuLead < 0 ? "win" : cpuLead > 0 ? "lose" : "draw";
+
+const winningScore = (player, cpu) => `${Math.max(player, cpu)}:${Math.min(player, cpu)}`;
+
 const updateScoreboardView = () => {
-  ["win", "lose", "draw"].forEach((result) => {
-    document.getElementById(`cpu-${result}`).textContent = state.scoreboard.cpu[result];
-    document.getElementById(`player-${result}`).textContent = state.scoreboard.player[result];
-  });
+  const opposite = { win: "lose", lose: "win", draw: "draw" };
+  for (const [result, count] of Object.entries(state.playerRecord)) {
+    document.getElementById(`player-${result}`).textContent = count;
+    document.getElementById(`cpu-${opposite[result]}`).textContent = count;
+  }
 };
 
 const setHint = (message) => {
@@ -825,8 +806,7 @@ const renderAdvancedCardOptions = () => {
     state.match.playerCards.length === 0 ||
     !state.advanced.selectedCard ||
     !state.advanced.selectedPos ||
-    state.advanced.awaitingNext ||
-    state.advanced.matchFinished;
+    isInteractionLocked();
 };
 
 const updateAdvancedDashboard = () => {
@@ -843,8 +823,8 @@ const updateAdvancedDashboard = () => {
 
 const syncUiState = () => {
   const resolutionVisible = isAdvancedResolutionVisible();
-  const settled = isAdvancedRoundSettled();
-  const awaitingResolution = state.mode === MODE.ADVANCED && resolutionVisible && !settled;
+  const settled = isInteractionLocked();
+  const awaitingResolution = resolutionVisible && !settled;
 
   if (!awaitingResolution) {
     closeAdvancedModal();
@@ -873,9 +853,9 @@ const syncUiState = () => {
 
   gameShell.classList.toggle("awaiting-resolution", awaitingResolution);
   gameShell.classList.toggle("resolution-visible", resolutionVisible);
-  gameShell.classList.toggle("locked", isInteractionLocked());
-  playerHand.classList.toggle("locked", isInteractionLocked());
-  playerArea.classList.toggle("locked", isInteractionLocked());
+  gameShell.classList.toggle("locked", settled);
+  playerHand.classList.toggle("locked", settled);
+  playerArea.classList.toggle("locked", settled);
 
   if (state.mode !== MODE.ADVANCED) {
     advancedIntro.textContent = "5 小局完成後會彈出功能卡視窗，讓你選卡與放置位置。";
@@ -898,7 +878,6 @@ const syncUiState = () => {
 const resetRound = () => {
   state.round = rules.createNumberRound();
   state.advanced.pendingCpuAction = null;
-  state.advanced.awaitingNext = false;
   clearAdvancedSelection();
   hideResult();
   window.clearTimeout(modalTimer);
@@ -911,6 +890,7 @@ const resetRound = () => {
   renderOutcomeRow([], []);
   updateRoundProgress();
   renderAdvancedCardOptions();
+  updateAdvancedDashboard();
   syncUiState();
   prepareComputerNumberCard();
 };
@@ -920,7 +900,7 @@ const finalizeAdvancedMatch = (winner) => {
   state.advanced.matchFinished = true;
   closeAdvancedModal();
 
-  const matchTone = winner < 0 ? "win" : winner > 0 ? "lose" : "draw";
+  const matchTone = playerTone(winner);
   const decidedByMinor = majorScore.player === majorScore.cpu && winner !== 0;
   const victor = winner < 0 ? "玩家" : "電腦";
   const first = winner < 0 ? "player" : "cpu";
@@ -933,8 +913,7 @@ const finalizeAdvancedMatch = (winner) => {
   }
   finalResult.textContent = `進階模式結束：${summary}`;
   finalResult.className = `final-result ${matchTone}`;
-  state.scoreboard.player[matchTone] += 1;
-  state.scoreboard.cpu[winner === 0 ? "draw" : winner > 0 ? "win" : "lose"] += 1;
+  state.playerRecord[matchTone] += 1;
   showResult({
     tone: matchTone,
     kicker: "進階對局結束",
@@ -959,11 +938,9 @@ const finalizeAdvancedMatch = (winner) => {
 };
 
 const startNextMajorRound = () => {
-  if (!state.advanced.awaitingNext || state.advanced.matchFinished) return;
+  if (!isInteractionLocked() || state.advanced.matchFinished) return;
 
   state.match.majorRound += 1;
-  state.advanced.awaitingNext = false;
-  closeAdvancedModal();
 
   setHint(`現在請完成第 ${state.match.majorRound} 大局的 5 回合出牌。`);
   finalResult.textContent = `進階進行中：大局 玩家 ${state.match.majorScore.player} : 電腦 ${state.match.majorScore.cpu}`;
@@ -972,39 +949,12 @@ const startNextMajorRound = () => {
 
   nextMajorBtn.classList.add("hidden");
   resetRound();
-  renderAdvancedCardOptions();
-  updateAdvancedDashboard();
-  syncUiState();
   playerHand.querySelector("button:not(:disabled)")?.focus();
 };
 
-const settleAdvancedMajorRound = () => {
-  if (
-    state.round.playerBoard.length < TOTAL_ROUNDS ||
-    state.match.playerCards.length === 0 ||
-    state.advanced.awaitingNext ||
-    state.advanced.matchFinished
-  ) {
-    return;
-  }
-
-  const playerCard = state.advanced.selectedCard;
-  const playerPos = state.advanced.selectedPos;
-  if (!playerCard || !playerPos || !state.match.playerCards.includes(playerCard)) return;
-
-  const cpuAction = state.advanced.pendingCpuAction ?? {
-    card: randomChoice(state.match.cpuCards),
-    position: Math.floor(Math.random() * TOTAL_ROUNDS) + 1,
-  };
-  const cpuCard = cpuAction.card;
-  const cpuPos = cpuAction.position;
-  state.advanced.pendingCpuAction = null;
-
-  const beforePlayerBoard = state.round.playerBoard;
-  const beforeCpuBoard = state.round.cpuBoard;
-  const board = rules.resolveDisplayBoard(
-    state.round, cpuAction, { card: playerCard, position: playerPos },
-  );
+const renderAdvancedEffects = (board, cpuAction, playerAction) => {
+  const { card: cpuCard, position: cpuPos } = cpuAction;
+  const { card: playerCard, position: playerPos } = playerAction;
   const { cpuBoard, playerBoard, events } = board;
   const logs = [
     `玩家將 ${cardText(playerCard)} 放在位置 ${playerPos}，電腦將 ${cardText(cpuCard)} 放在位置 ${cpuPos}。`,
@@ -1019,11 +969,25 @@ const settleAdvancedMajorRound = () => {
 
   renderBoardToArea(cpuBoard, playerBoard);
   renderOutcomeRow(cpuBoard, playerBoard);
-  renderEffectPanel({ logs, beforeCpuBoard, beforePlayerBoard, afterCpuBoard: cpuBoard, afterPlayerBoard: playerBoard });
+  renderEffectPanel({
+    logs, beforeCpuBoard: state.round.cpuBoard, beforePlayerBoard: state.round.playerBoard,
+    afterCpuBoard: cpuBoard, afterPlayerBoard: playerBoard,
+  });
+};
 
-  // The strategy scores this reply against the match situation it was chosen in.
+const settleAdvancedMajorRound = () => {
+  if (!isAdvancedResolutionVisible() || isInteractionLocked()) return;
+  const cpuAction = state.advanced.pendingCpuAction;
+  const playerAction = { card: state.advanced.selectedCard, position: state.advanced.selectedPos };
+  if (!cpuAction || !rules.validActions([playerAction], state.match.playerCards)) return;
+
   const context = strategyContext();
-  const { playerWins, cpuWins, draws, winner } = rules.finishMajorRound(state.match, board, cpuCard, playerCard);
+  const board = rules.resolveDisplayBoard(state.round, cpuAction, playerAction);
+  const { playerWins, cpuWins, draws, winner } = rules.finishMajorRound(state.match, board, cpuAction, playerAction);
+  const { card: cpuCard, position: cpuPos } = cpuAction;
+  const { card: playerCard, position: playerPos } = playerAction;
+  state.advanced.pendingCpuAction = null;
+  renderAdvancedEffects(board, cpuAction, playerAction);
   if (strategyAvailable()) {
     window.ComputerStrategy.recordNumberSequence(MODE.ADVANCED, state.round.playerBoard, state.round.cpuBoard);
     window.ComputerStrategy.recordFunctionAction(MODE.ADVANCED, playerCard, playerPos, context);
@@ -1033,24 +997,21 @@ const settleAdvancedMajorRound = () => {
   clearAdvancedSelection();
   closeAdvancedModal();
 
-  state.advanced.awaitingNext = true;
-
   advancedStatus.textContent =
     `第 ${state.match.majorRound} 大局：玩家 ${cardText(playerCard)}(${playerPos})、` +
     `電腦 ${cardText(cpuCard)}(${cpuPos})。小局 ${playerWins}:${cpuWins}（和局 ${draws}）。`;
 
-  if (playerWins > cpuWins) {
-    finalResult.textContent = `第 ${state.match.majorRound} 大局結果：玩家勝 (${playerWins}:${cpuWins})`;
-    finalResult.className = "final-result win";
-  } else if (playerWins < cpuWins) {
-    finalResult.textContent = `第 ${state.match.majorRound} 大局結果：電腦勝 (${cpuWins}:${playerWins})`;
-    finalResult.className = "final-result lose";
-  } else {
-    finalResult.textContent = `第 ${state.match.majorRound} 大局結果：平手 (${playerWins}:${cpuWins})`;
-    finalResult.className = "final-result draw";
+  updateAdvancedDashboard();
+  renderAdvancedCardOptions();
+  if (winner !== null) {
+    finalizeAdvancedMatch(winner);
+    return;
   }
 
-  const roundTone = playerWins > cpuWins ? "win" : playerWins < cpuWins ? "lose" : "draw";
+  const roundTone = playerTone(cpuWins - playerWins);
+  const label = { win: "玩家勝", lose: "電腦勝", draw: "平手" }[roundTone];
+  finalResult.textContent = `第 ${state.match.majorRound} 大局結果：${label} (${winningScore(playerWins, cpuWins)})`;
+  finalResult.className = `final-result ${roundTone}`;
   showResult({
     tone: roundTone,
     kicker: `第 ${state.match.majorRound} 大局結果`,
@@ -1063,17 +1024,10 @@ const settleAdvancedMajorRound = () => {
     particles: roundTone === "win" ? 12 : 0,
   });
 
-  updateAdvancedDashboard();
-  renderAdvancedCardOptions();
   syncUiState();
-
-  if (winner !== null) {
-    finalizeAdvancedMatch(winner);
-  } else {
-    setHint("現在請按「進入下一大局」。");
-    nextMajorBtn.classList.remove("hidden");
-    nextMajorBtn.focus();
-  }
+  setHint("現在請按「進入下一大局」。");
+  nextMajorBtn.classList.remove("hidden");
+  nextMajorBtn.focus();
 };
 
 const finalizeBasicGame = () => {
@@ -1084,24 +1038,11 @@ const finalizeBasicGame = () => {
     updateObservationStatus();
   }
 
-  if (playerWins > cpuWins) {
-    finalResult.textContent = `本局結束：玩家勝利（${playerWins}:${cpuWins}）`;
-    finalResult.className = "final-result win";
-    state.scoreboard.player.win += 1;
-    state.scoreboard.cpu.lose += 1;
-  } else if (playerWins < cpuWins) {
-    finalResult.textContent = `本局結束：電腦勝利（${cpuWins}:${playerWins}）`;
-    finalResult.className = "final-result lose";
-    state.scoreboard.player.lose += 1;
-    state.scoreboard.cpu.win += 1;
-  } else {
-    finalResult.textContent = `本局結束：平手（${playerWins}:${cpuWins}）`;
-    finalResult.className = "final-result draw";
-    state.scoreboard.player.draw += 1;
-    state.scoreboard.cpu.draw += 1;
-  }
-
-  const tone = playerWins > cpuWins ? "win" : playerWins < cpuWins ? "lose" : "draw";
+  const tone = playerTone(cpuWins - playerWins);
+  const label = { win: "玩家勝利", lose: "電腦勝利", draw: "平手" }[tone];
+  finalResult.textContent = `本局結束：${label}（${winningScore(playerWins, cpuWins)}）`;
+  finalResult.className = `final-result ${tone}`;
+  state.playerRecord[tone] += 1;
   showResult({
     tone,
     kicker: "本局結果",
@@ -1121,7 +1062,7 @@ const finalizeBasicGame = () => {
 };
 
 const playRound = (playerValue) => {
-  if (state.mode === MODE.ADVANCED && isInteractionLocked()) return;
+  if (isInteractionLocked()) return;
   const turn = rules.playNumber(state.round, playerValue);
   if (!turn) return;
   const { cpuValue, index: roundIndex } = turn;
@@ -1170,12 +1111,9 @@ const resetMatch = () => {
   nextMajorBtn.classList.add("hidden");
   closeAdvancedModal();
 
+  state.match = rules.createMatch();
+  state.advanced.matchFinished = false;
   if (state.mode === MODE.ADVANCED) {
-    state.match = rules.createMatch();
-    clearAdvancedSelection();
-    state.advanced.awaitingNext = false;
-    state.advanced.matchFinished = false;
-    state.advanced.pendingCpuAction = null;
     advancedStatus.textContent = "完成 5 小局後，系統會跳出功能卡視窗。";
     setHint("現在請完成第 1 大局的 5 回合出牌。");
   } else {
@@ -1184,9 +1122,6 @@ const resetMatch = () => {
   }
 
   resetRound();
-  renderAdvancedCardOptions();
-  updateAdvancedDashboard();
-  syncUiState();
   updateObservationStatus();
   if (!strategyAvailable()) {
     setHint("策略檔未載入，目前已切換為隨機出牌；遊戲仍可正常進行。");
@@ -1229,13 +1164,7 @@ const setMode = (mode) => {
 };
 
 const matchHasProgress = () =>
-  state.round.playerBoard.length > 0 ||
-  (state.mode === MODE.ADVANCED && (
-    state.match.majorRound > 1 ||
-    state.advanced.awaitingNext ||
-    state.advanced.matchFinished ||
-    Object.values(state.match.majorScore).some((score) => score > 0)
-  ));
+  state.round.playerBoard.length > 0 || state.match.majorRound > 1;
 
 const setDifficulty = (difficulty, restart = true) => {
   if (!Object.values(DIFFICULTY).includes(difficulty)) return;

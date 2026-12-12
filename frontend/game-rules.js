@@ -16,6 +16,24 @@
     cpuBoard: [], playerBoard: [], pendingNumber: null, scoreDiff: 0,
   });
 
+  // 只複製策略決策所需的資料。功能牌階段的快照也用於結算前的學習與牌譜。
+  const strategyContext = (match, round) => {
+    const context = {
+      cpuBoard: [...round.cpuBoard], playerBoard: [...round.playerBoard],
+      cpuCards: [...match.cpuCards], playerCards: [...match.playerCards],
+      cpuMajorScore: match.majorScore.cpu, playerMajorScore: match.majorScore.player,
+      majorRound: match.majorRound,
+      minorLead: match.minorScore.cpu - match.minorScore.player,
+    };
+    if (round.playerRemaining.length) {
+      context.cpuRemaining = [...round.cpuRemaining];
+      context.playerRemaining = [...round.playerRemaining];
+      context.scoreDiff = round.scoreDiff;
+      context.roundIndex = round.playerBoard.length;
+    }
+    return context;
+  };
+
   const playNumber = (round, playerValue) => {
     const cpuValue = round.pendingNumber;
     if (!round.playerRemaining.includes(playerValue) || !round.cpuRemaining.includes(cpuValue)) return null;
@@ -49,14 +67,21 @@
     max: play.maxCards ?? play.cardsPerRound,
   });
   const asActions = (value) => Array.isArray(value) ? value : [value];
+  const validAction = (action, play) => {
+    if (!functionCards.includes(action?.card)) return false;
+    const { position, effect, card } = action;
+    if (!Number.isInteger(position) || position < 1 || position > numberCards.length) return false;
+    if (effect === "discard") return play.allowDiscard && card === "JK";
+    return effect === undefined || effect === "activate";
+  };
+
   const validActions = (actions, available, play = singlePlay) => {
     const { min, max } = cardLimits(play);
     if (!Array.isArray(actions) || !(actions.length >= min && actions.length <= max)) return false;
-    return Array.from(actions).every((action) => functionCards.includes(action?.card) &&
-      Number.isInteger(action.position) && action.position >= 1 && action.position <= numberCards.length &&
-      (action.effect === undefined || action.effect === "activate" ||
-        (action.effect === "discard" && play.allowDiscard && action.card === "JK"))) &&
-      decks.containsCards(available, actions.map(({ card }) => card));
+    for (const action of actions) {
+      if (!validAction(action, play)) return false;
+    }
+    return decks.containsCards(available, actions.map(({ card }) => card));
   };
 
   // 各順位依序掃過玩家、關主的出牌。搜尋不需要建立事件或中間盤面。
@@ -90,22 +115,35 @@
     return { cpuBoard: cpu, playerBoard: player };
   };
 
+  // 畫面和牌譜共用實際觸發順序。回讀牌譜時不需要建立每一步的畫面快照。
+  const resolveFunctionEvents = (round, cpuAction, playerAction, onStep) => {
+    const events = [];
+    const board = resolveFunctionActions(
+      round.cpuBoard, round.playerBoard,
+      cpuAction, playerAction, (side, action, affected, cpu, player, slot) => {
+        const event = { side, card: action.card, position: action.position };
+        if (action.effect !== undefined) event.effect = action.effect;
+        if (side === "cpu" && Array.isArray(cpuAction)) event.order = slot + 1;
+        events.push(event);
+        onStep?.(event, affected, cpu, player);
+      },
+    );
+    return { ...board, events };
+  };
+
   const resolveDisplayBoard = (round, cpuAction, playerAction) => {
     const physicalCards = (values, source) => values.map((value) => ({ value, source, effects: [] }));
     const snapshot = (cards) => cards.map((card) => ({ ...card, effects: [...card.effects] }));
-    const events = [];
+    const initial = {
+      cpuBoard: physicalCards(round.cpuBoard, "cpu"),
+      playerBoard: physicalCards(round.playerBoard, "player"),
+    };
     const steps = [];
-    const board = resolveFunctionActions(
-      physicalCards(round.cpuBoard, "cpu"), physicalCards(round.playerBoard, "player"),
-      cpuAction, playerAction, (side, action, affected, cpu, player, slot) => {
-        const event = { side, ...action };
-        if (side === "cpu" && Array.isArray(cpuAction)) event.order = slot + 1;
-        events.push(event);
-        affected.forEach((card) => card.effects.push(action.card));
-        steps.push({ event, cpuBoard: snapshot(cpu), playerBoard: snapshot(player) });
-      },
-    );
-    return { ...board, events, steps };
+    const board = resolveFunctionEvents(initial, cpuAction, playerAction, (event, affected, cpu, player) => {
+      affected.forEach((card) => card.effects.push(event.card));
+      steps.push({ event, cpuBoard: snapshot(cpu), playerBoard: snapshot(player) });
+    });
+    return { ...board, steps };
   };
 
   const advancedMatchWinner = (cpu, player, majorRound, minorLead) => {
@@ -138,7 +176,7 @@
 
   const finishMajorRound = (match, board, cpuAction, playerAction) => {
     if (match.majorRound === match.settledRound) throw new RangeError("本大局已經結算");
-    // 基礎對戰及既有呼叫端只傳已經結算過的牌名。
+    // 相容舊呼叫端在盤面已結算後只傳牌名的用法。
     const legacy = (action) => typeof action === "string" ? { card: action, position: 1 } : action;
     const actions = asActions(legacy(cpuAction));
     const player = legacy(playerAction);
@@ -165,8 +203,8 @@
   };
 
   window.GameRules = Object.freeze({
-    numberCards, functionCards, cardValue, roundPayoff, createNumberRound, playNumber,
-    countBoardResult, resolveFunctionActions, resolveDisplayBoard, advancedMatchWinner,
+    numberCards, functionCards, cardValue, roundPayoff, createNumberRound, playNumber, strategyContext,
+    countBoardResult, resolveFunctionActions, resolveFunctionEvents, resolveDisplayBoard, advancedMatchWinner,
     createMatch, finishMajorRound, validActions, asActions, singlePlay, cardLimits,
   });
 })();

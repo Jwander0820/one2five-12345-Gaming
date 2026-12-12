@@ -56,20 +56,17 @@ const simulate = (dealer, profile) => {
     for (let majorRound = 1; majorRound <= 4; majorRound++) {
       match.majorRound = majorRound;
       const round = rules.createNumberRound(match.deal);
-      const context = {
-        cpuBoard: round.cpuBoard, playerBoard: round.playerBoard, cpuCards: match.cpuCards, playerCards: match.playerCards,
-        cpuMajorScore: match.majorScore.cpu, playerMajorScore: match.majorScore.player,
-        minorLead: match.minorScore.cpu - match.minorScore.player, majorRound, firstJoker: rounds === 0,
-      };
+      const strategyContext = () => ({ ...rules.strategyContext(match, round), firstJoker: rounds === 0 });
       let elapsed = 0;
       while (round.cpuRemaining.length) {
         const start = performance.now();
-        round.pendingNumber = opponent.chooseNumberCard({ ...context, ...round }, rng);
+        round.pendingNumber = opponent.chooseNumberCard(strategyContext(), rng);
         elapsed += performance.now() - start;
         const number = profile === "random" ? randomItem(round.playerRemaining, playerRng)
           : HandStrategy.chooseNumberCard({ cpuRemaining: round.playerRemaining, playerRemaining: round.cpuRemaining }, playerRng);
         assert(rules.playNumber(round, number));
       }
+      const context = strategyContext();
       const start = performance.now();
       const cpu = rules.asActions(opponent.chooseFunctionAction(context, rng));
       elapsed += performance.now() - start;

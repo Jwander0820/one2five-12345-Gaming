@@ -34,5 +34,5 @@
     }, 0), rng);
   };
 
-  window.HandStrategy = { chooseNumberCard, chooseFunctionAction };
+  window.HandStrategy = { chooseBest, chooseNumberCard, chooseFunctionAction };
 })();
