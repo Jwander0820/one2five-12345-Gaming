@@ -53,6 +53,9 @@ jobs:
       - name: Verify campaign decks and opponents
         run: node tests/test_campaign_decks.js
 
+      - name: Verify awakened campaign
+        run: node tests/test_awakening.js
+
       - name: Verify browser strategy runtime
         run: node tests/test_computer_strategy_runtime.js
 

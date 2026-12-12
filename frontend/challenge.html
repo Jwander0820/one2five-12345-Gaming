@@ -18,9 +18,11 @@
   <script src="./challenge-dealers.js" defer></script>
   <script src="./hand-strategy.js" defer></script>
   <script src="./dealer-strategy.js" defer></script>
+  <script src="./awakened-strategy.js" defer></script>
   <script src="./challenge-history.js" defer></script>
   <script src="./challenge-progress.js" defer></script>
   <script src="./challenge-lobby.js" defer></script>
+  <script src="./challenge-debug.js" defer></script>
   <script src="./challenge.js" defer></script>
 </head>
 <body>
@@ -108,7 +110,7 @@
       <span class="lobby-banner-seal" aria-hidden="true">制霸</span>
       <div>
         <strong>五號館全五關制霸</strong>
-        <p>你已征服四大花色莊家並擊退亂入的第五人潔絲塔，現在可隨時重溫任意包廂，或等待日後「二階段覺醒」開啟。</p>
+        <p>你已征服四大花色莊家並擊退亂入的第五人潔絲塔。回到第一桌，聽聽發條的聲音……</p>
       </div>
     </div>
 
@@ -138,6 +140,7 @@
     <footer class="lobby-footer">
       <p>每關採進階規則，先贏兩大局通關。進度和牌譜保存在此瀏覽器，露玖會參考你在本館的既有牌譜。</p>
       <div class="lobby-tools">
+        <a class="hud-pill" id="debug-toggle" href="?debug=1" hidden>開發跳關</a>
         <button class="lobby-reset" id="export-history-btn" type="button" disabled>匯出牌譜</button>
         <button class="lobby-reset" id="reset-progress-btn" type="button">重設通關紀錄</button>
       </div>
@@ -298,7 +301,7 @@
       </svg>
 
       <!-- Left Wing Diegetic Prop: Upright J/Q/K/JK Function Card Token Stand -->
-      <aside class="token-stand" aria-label="雙方剩餘功能卡">
+      <aside class="token-stand" aria-label="雙方功能卡">
         <div class="token-group token-group-dealer">
           <span class="token-group-label" id="dealer-stock-label">緹可功能卡</span>
           <div class="token-row" id="opponent-stock" role="list"></div>
@@ -387,6 +390,58 @@
     </aside>
   </main>
 
+  <template id="debug-template">
+    <details class="debug-panel" id="debug-panel">
+      <summary>測試面板</summary>
+      <div class="debug-options">
+        <label>切換關主 <select id="debug-stage"></select></label>
+        <label>大局與比分 <select id="debug-round"></select></label>
+        <label id="debug-prior-label" hidden>跳局時先前每局消耗
+          <select id="debug-prior">
+            <option value="1">一張</option>
+            <option value="2">兩張</option>
+          </select>
+        </label>
+        <button id="debug-deal" type="button">按以上比分重新發牌</button>
+        <label><input type="checkbox" id="debug-stock"> 顯示庫存</label>
+        <label><input type="checkbox" id="debug-skip"> 跳過動畫與對話</label>
+        <output id="debug-hand" hidden></output>
+        <fieldset id="debug-rouge" hidden>
+          <legend>棄演</legend>
+          <label>本局動作
+            <select id="debug-rouge-action">
+              <option value="">AI 自動</option>
+              <option value="activate">強制反轉</option>
+              <option value="discard">強制撕牌</option>
+            </select>
+          </label>
+          <button id="debug-repeat" type="button">模擬第二次翻牌</button>
+        </fieldset>
+        <fieldset id="debug-jesta" hidden>
+          <legend>潔絲塔出牌</legend>
+          <label>本局動作
+            <select id="debug-count">
+              <option value="0">AI 自動</option>
+              <option value="1">指定單卡</option>
+              <option value="2">指定雙卡</option>
+            </select>
+          </label>
+          <label hidden>① <select id="debug-card-1" aria-label="第一張牌"></select>
+            <select id="debug-pos-1" aria-label="第一張落點"></select></label>
+          <label hidden>② <select id="debug-card-2" aria-label="第二張牌"></select>
+            <select id="debug-pos-2" aria-label="第二張落點"></select></label>
+        </fieldset>
+        <button id="debug-first" type="button">重設探索並模擬首次挑戰</button>
+        <small>第五張數字牌打出前設定。無效指定會改用 AI 決策。</small>
+        <output id="debug-choice" role="status"></output>
+        <details><summary>候選與預測</summary><pre id="debug-candidates"></pre></details>
+        <label><input type="checkbox" id="debug-steps"> 逐步結算</label>
+        <output id="debug-order"></output>
+        <button type="button" id="debug-next" disabled>執行下一步</button>
+      </div>
+    </details>
+  </template>
+
   <!-- Opponent Function Card Comic Cut-in -->
   <div class="cutin" id="cutin" aria-hidden="true" hidden>
     <div class="cutin-band">
@@ -395,8 +450,9 @@
       </div>
       <div class="cutin-copy">
         <p class="cutin-line" id="cutin-line"></p>
-        <p class="cutin-card"><span id="cutin-who">緹可</span>發動<strong id="cutin-card">K</strong></p>
+        <p class="cutin-card"><span id="cutin-who">緹可</span><span id="cutin-verb">翻開</span><strong id="cutin-card">K</strong></p>
       </div>
+      <div class="joker-prop" aria-hidden="true"><span>JK</span><span>JK</span></div>
     </div>
   </div>
 
@@ -438,14 +494,14 @@
       <p class="rules-tip">小提示：點擊手牌或直接拖曳到綠色牌桌上皆可出牌。</p>
 
       <h2>2. 秘儀功能卡（每出一張消耗一張）</h2>
-      <p>五張數字牌全數揭露後，雙方各選一張功能卡並指定牌路 Ⅰ–Ⅴ：</p>
+      <p>五張數字牌全數揭露後，選一張功能卡並指定牌路 Ⅰ–Ⅴ。以下是各張牌的效果。</p>
       <dl class="rules-cards">
         <div><dt>J</dt><dd>將我方該路牌與<strong>左鄰</strong>交換（最左換至最右）</dd></div>
         <div><dt>Q</dt><dd>將我方該路牌與<strong>右鄰</strong>交換（最右換至最左）</dd></div>
         <div><dt>K</dt><dd>將該路牌與<strong>對手同路</strong>牌連同花色互換</dd></div>
         <div><dt>JOKER</dt><dd>雙方<strong>整排五張牌</strong>完全互換</dd></div>
       </dl>
-      <p>結算順位：<strong>J／Q → K → JOKER</strong>（同順位時你的卡先發動）。</p>
+      <p>結算順位為 <strong>J／Q → K → JOKER</strong>。同順位時你的卡先發動，接著按對方出牌順序結算。</p>
 
       <h2>3. 勝負與通關條件</h2>
       <p>每大局贏得較多路者獲勝，<strong>先贏兩大局</strong>即通關解鎖下一間包廂。三大局平手則加賽第四大局；仍平手時比整場累計勝路數。</p>

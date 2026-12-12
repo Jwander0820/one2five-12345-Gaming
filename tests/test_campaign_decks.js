@@ -70,12 +70,13 @@ assert.deepEqual(GameRules.createNumberRound(match.deal).playerRemaining, [1, 1,
 
 const record = { id: "variant", recordedAt: 1, stageId: "fixture", deal: match.deal, context, cpuAction, playerAction };
 ChallengeHistory.saveRound(record);
-assert.deepEqual(ChallengeHistory.listRounds(), [record]);
+assert.deepEqual(ChallengeHistory.listRounds(), [ChallengeHistory.normalize(record)]);
 ChallengeHistory.saveRound({ ...record, id: "invalid", context: { ...context, cpuCards: ["Q"] } });
 const legacy = { id: "legacy", recordedAt: 2, stageId: "fixture", cpuAction, playerAction,
   context: { ...context, ...tiedBoard, cpuCards: standard.cpuCards, playerCards: standard.playerCards } };
 ChallengeHistory.saveRound(legacy);
-assert.deepEqual(ChallengeHistory.listRounds(), [record, legacy]);
+assert.deepEqual(ChallengeHistory.listRounds(), [record, legacy].map(ChallengeHistory.normalize));
+assert.deepEqual(ChallengeHistory.listRounds()[1].cpuActions, [cpuAction]);
 
 // 只讓符合關卡範圍與標準牌組的牌譜進入原學習器，讀取時不依賴當前關卡的配牌。
 const replayed = [];
@@ -87,7 +88,7 @@ window.ComputerStrategy = { ...original, loadCampaignHistory: (rows) => replayed
 delete require.cache[require.resolve("../frontend/dealer-strategy.js")];
 require("../frontend/dealer-strategy.js");
 const reader = DealerStrategy.create({ aiProfile: "mind_reader", historyStages: ["fixture"] }, standard.deal, ChallengeHistory);
-assert.deepEqual(replayed, [legacy]);
+assert.deepEqual(replayed, [ChallengeHistory.normalize(legacy)]);
 for (const item of [record, legacy, { ...legacy, stageId: "other" }]) reader.observe(item);
 assert.deepEqual(learned, [legacy]);
 console.log("campaign deck and opponent checks passed");

@@ -6,25 +6,53 @@
   const isNumberOrder = (values, initial) =>
     Array.isArray(values) && values.length === initial.length && decks.containsCards(initial, values);
 
-  const isFunctionAction = (action, available, initial) =>
-    Array.isArray(available) && available.length > 0 &&
-    decks.containsCards(initial.functions, available) &&
-    available.includes(action?.card) &&
-    Number.isInteger(action.position) && action.position >= 1 && action.position <= initial.numbers.length;
+  const rules = window.GameRules;
+  const validHand = (actions, available, initial, play) =>
+    Array.isArray(available) && decks.containsCards(initial.functions, available) &&
+    rules.validActions(actions, available, play);
 
-  const isRound = (round) => {
+  const normalize = (round) => {
     const deal = round?.deal ?? decks.standard;
-    return round && typeof round.id === "string" && typeof round.stageId === "string" &&
-      Number.isFinite(round.recordedAt) && decks.isDeal(deal) &&
-      isNumberOrder(round.context?.cpuBoard, deal.cpu.numbers) &&
-      isNumberOrder(round.context?.playerBoard, deal.player.numbers) &&
-      isFunctionAction(round.cpuAction, round.context.cpuCards, deal.cpu) &&
-      isFunctionAction(round.playerAction, round.context.playerCards, deal.player) &&
-      [round.context.cpuMajorScore, round.context.playerMajorScore, round.context.minorLead].every(Number.isInteger);
+    const context = round?.context;
+    const cpuActions = round?.cpuActions ?? [round?.cpuAction];
+    const play = round?.stagePhase === 2
+      ? window.ChallengeDealers?.byId(round.stageId)?.phase2?.functionPlay
+      : undefined;
+    if (!round || typeof round.id !== "string" || typeof round.stageId !== "string" ||
+        !Number.isFinite(round.recordedAt) || !decks.isDeal(deal) ||
+        !isNumberOrder(context?.cpuBoard, deal.cpu.numbers) ||
+        !isNumberOrder(context?.playerBoard, deal.player.numbers) ||
+        !validHand(cpuActions, context.cpuCards, deal.cpu, play) ||
+        !validHand([round.playerAction], context.playerCards, deal.player) ||
+        ![context.cpuMajorScore, context.playerMajorScore, context.minorLead].every(Number.isInteger)) return null;
+    // 舊牌譜只記一張牌。由原始盤面重算，避免接收順序或比分不一致的新牌譜。
+    const events = [];
+    const board = rules.resolveFunctionActions(context.cpuBoard, context.playerBoard, cpuActions,
+      round.playerAction, (side, action, affected, cpu, player, slot) => {
+        const event = { side, ...action };
+        if (side === "cpu") event.order = slot + 1;
+        events.push(event);
+      });
+    const { cpuWins, playerWins } = rules.countBoardResult(board.cpuBoard, board.playerBoard);
+    if ((round.cpuWins !== undefined && round.cpuWins !== cpuWins) ||
+        (round.playerWins !== undefined && round.playerWins !== playerWins) ||
+        (round.events && JSON.stringify(round.events) !== JSON.stringify(events))) return null;
+    return { ...round, cpuActions, events };
   };
 
+  const forExport = (rounds, debug = false) => ({
+    schemaVersion: 2,
+    rounds: rounds.map((round) => {
+      if (debug || round.stagePhase !== 2) return round;
+      const { deal, context, ...visible } = round;
+      const { cpuCards, firstJoker, ...publicContext } = context;
+      return { ...visible, deal: { player: deal?.player, cpu: { numbers: deal?.cpu.numbers } }, context: publicContext };
+    }),
+  });
+
   const saveRound = (round) => {
-    if (!isRound(round)) return;
+    round = normalize(round);
+    if (!round) return;
     // Each round has its own key, so two open tabs can save without overwriting a shared array.
     try {
       window.localStorage.setItem(prefix + round.id, JSON.stringify(round));
@@ -42,8 +70,8 @@
         const key = storage.key(index);
         if (!key?.startsWith(prefix)) continue;
         try {
-          const round = JSON.parse(storage.getItem(key));
-          if (isRound(round) && key === prefix + round.id) rounds.set(round.id, round);
+          const round = normalize(JSON.parse(storage.getItem(key)));
+          if (round && key === prefix + round.id) rounds.set(round.id, round);
         } catch {
           // A damaged record does not prevent reading the rest.
         }
@@ -54,5 +82,5 @@
     return [...rounds.values()].sort((a, b) => a.recordedAt - b.recordedAt || a.id.localeCompare(b.id));
   };
 
-  window.ChallengeHistory = { saveRound, listRounds };
+  window.ChallengeHistory = { saveRound, listRounds, forExport, normalize };
 })();

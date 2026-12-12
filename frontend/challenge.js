@@ -9,7 +9,11 @@
   const strategy = window.ComputerStrategy;
   const playingCards = window.PlayingCards;
   const catalog = window.ChallengeDealers;
-  const history = window.ChallengeHistory;
+  const testRounds = new Map();
+  const history = progress?.debug ? {
+    saveRound: (record) => testRounds.set(record.id, record),
+    listRounds: () => [...testRounds.values()],
+  } : window.ChallengeHistory;
 
   const $ = (id) => document.getElementById(id);
   const statusEl = $("turn-status");
@@ -21,8 +25,8 @@
 
   const { createPlayingCardImage, functionCardDetails, functionCardLabel, appendFunctionCardFace } = playingCards;
   const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
-  const pause = (ms) => new Promise((resolve) => {
-    setTimeout(resolve, reduceMotion.matches ? 0 : ms);
+  const pause = (ms, dialogue = false) => new Promise((resolve) => {
+    setTimeout(resolve, debug?.skip || (reduceMotion.matches && !dialogue) ? 0 : ms);
   });
 
   // DOM references
@@ -147,6 +151,7 @@
     arena.hidden = true;
     const url = new URL(window.location.href);
     url.searchParams.delete("dealer");
+    url.searchParams.delete("phase");
     window.history.replaceState({}, "", url);
     lobby.show();
   };
@@ -160,6 +165,7 @@
 
   const cancelPending = () => {
     matchVersion += 1;
+    debug?.cancelStep();
     cancelDealerLines();
     clearTimeout(reactTimer);
     dealerStage.dataset.react = "";
@@ -289,10 +295,10 @@
     $("table-felt-image").setAttribute("href", window.GameAssets.tableFelt);
     roomBg.src = dealer.room;
     dealerArt.src = dealer.portraits.neutral;
-    $("hud-stage").textContent = dealer.stageLabel;
+    $("hud-stage").textContent = progress.debug ? `DEBUG · ${dealer.stageNumber}` : dealer.stageLabel;
     $("hud-dealer-name").textContent = dealer.name;
     $("hud-diff").textContent = dealer.difficultyLabel;
-    dealerStockLabel.textContent = `${dealer.name}功能卡`;
+    dealerStockLabel.textContent = dealer.awakened ? `${dealer.name}・已出牌` : `${dealer.name}功能卡`;
     scoreDealerCode.textContent = dealer.codeName;
     dealerArt.alt = dealer.name;
     dealerStage.setAttribute("aria-label", `${dealer.name}（${dealer.title}）`);
@@ -308,7 +314,7 @@
 
     $("intro-room").src = dealer.room;
     $("intro-art").src = dealer.portraits.neutral;
-    $("intro-stage").textContent = `${dealer.stageLabel} · ${dealer.difficultyLabel}`;
+    $("intro-stage").textContent = `${progress.debug ? "DEBUG · " : ""}${dealer.stageLabel} · ${dealer.difficultyLabel}`;
     $("intro-name").textContent = dealer.name;
     $("intro-title").textContent = dealer.title;
     $("intro-line").textContent = dealer.tagline;
@@ -364,9 +370,29 @@
       chip.dataset.used = String(used);
       chip.setAttribute("role", "listitem");
       chip.setAttribute("aria-label", `${functionCardLabel(card)}${used ? " 已使用" : " 可用"}`);
-      chip.textContent = card === "JK" ? "JK" : card;
+      chip.textContent = card;
       return chip;
     }));
+  };
+
+  // 永遠只畫一張牌背。紀錄來自實際出牌，與牌庫順序、庫存張數無關。
+  const renderPlayed = () => {
+    const back = document.createElement("span");
+    back.className = "secret-back";
+    back.textContent = "♠";
+    back.setAttribute("role", "listitem");
+    back.setAttribute("aria-label", "手牌隱藏");
+    const played = state.played.map(({ card, effect, round }) => {
+      const chip = document.createElement("span");
+      chip.className = "played-token";
+      chip.textContent = card;
+      chip.dataset.effect = effect;
+      chip.setAttribute("role", "listitem");
+      chip.title = `第 ${round} 大局 ${effect === "discard" ? "撕毀" : "發動"} ${functionCardLabel(card)}`;
+      chip.setAttribute("aria-label", chip.title);
+      return chip;
+    });
+    opponentStock.replaceChildren(back, ...played);
   };
 
   const animateFlipTile = (tile, value, prevValue) => {
@@ -416,8 +442,10 @@
       }
       return pip;
     }));
-    renderStock(opponentStock, state.match.deal.cpu.functions, state.match.cpuCards);
+    if (activeDealer.awakened) renderPlayed();
+    else renderStock(opponentStock, state.match.deal.cpu.functions, state.match.cpuCards);
     renderStock(playerStock, state.match.deal.player.functions, state.match.playerCards);
+    debug?.render(state.match);
   };
 
   const renderMatchPoint = () => {
@@ -490,6 +518,8 @@
   const strategyContext = () => ({
     mode: "advanced",
     difficulty: activeDealer.difficulty,
+    majorRound: state.match.majorRound,
+    firstJoker: activeDealer.algorithm === "rouge" && !progress.discoveries.firstJokerPlayed,
     cpuBoard: state.round.cpuBoard,
     playerBoard: state.round.playerBoard,
     cpuCards: state.match.cpuCards,
@@ -563,7 +593,12 @@
   const beginFunctionPhase = (fromKeyboard, justPlayed) => {
     setPhase("function");
     const context = strategyContext();
-    state.pendingFunction = state.opponent.chooseFunctionAction(context);
+    const decision = state.opponent.chooseFunctionAction({ ...context, inspect: debug?.inspect });
+    state.pendingFunction = rules.asActions(decision).map((move) => ({ effect: "activate", ...move }));
+    if (!rules.validActions(state.pendingFunction, state.match.cpuCards, state.match.functionPlay)) {
+      throw new RangeError("關主選擇了無效的功能牌");
+    }
+    if (debug) state.pendingFunction = debug.lockDecision(state.pendingFunction, state.match);
     sayLater(FLIP_MS + 620, "functionPhase", "thinking");
     renderMatchPoint();
     handEl.hidden = true;
@@ -638,15 +673,73 @@
   const showPlacement = (action, side) => {
     const view = laneViews[action.position - 1];
     const marker = side === "cpu" ? view.cpuPlacement : view.playerPlacement;
-    marker.textContent = functionCardLabel(action.card);
+    const label = action.order && state.pendingFunction.length > 1 ? `${action.order}·${action.card}` : action.card;
+    marker.textContent = marker.hidden ? label : `${marker.textContent} ${label}`;
     marker.hidden = false;
   };
 
-  const showCutin = (card) => {
-    $("cutin-card").textContent = functionCardLabel(card);
-    $("cutin-line").textContent = pickLine("cutin");
-    setMood("smug");
-    cutin.hidden = false;
+  const moveLabel = (move) => move.effect === "discard"
+    ? "撕毀 JK" : move.card === "JK" ? "JK" : `${move.card}（${romanPositions[move.position - 1]}）`;
+  const effectLabel = (event) => {
+    const who = event.side === "player" ? "你" : activeDealer.name;
+    const order = state.pendingFunction.length > 1 && event.order ? ` #${event.order}` : "";
+    return `${who}${order} ${moveLabel(event)}`;
+  };
+
+  const revealCards = async (actions, playerAction, version) => {
+    const seen = progress.discoveries;
+    const special = activeDealer.algorithm;
+    const dialogue = special === "rouge" || special === "jesta";
+    const cue = async (card, verb, line, ms, visual = "") => {
+      if (version !== matchVersion) return false;
+      const quote = line ? pickLine(line) : "";
+      const label = functionCardLabel(card);
+      $("cutin-card").textContent = label;
+      $("cutin-verb").textContent = verb;
+      $("cutin-line").textContent = quote;
+      statusEl.textContent = `${activeDealer.name}${verb} ${label}　${quote}`;
+      cutin.dataset.visual = visual;
+      cutin.hidden = false;
+      setMood("smug");
+      await pause(ms, dialogue);
+      return version === matchVersion;
+    };
+    const first = actions[0];
+    if (special === "rouge") {
+      const repeat = seen.firstJokerPlayed && !seen.repeatJokerSeen;
+      const tear = first.effect === "discard";
+      const debut = tear && !seen.firstTearSeen;
+      // 發動與棄演從相同的舉牌動作開始，第二張與首次撕牌合併為一段。
+      if (!await cue("JK", "翻開", repeat && !debut ? "repeat" : null, repeat && !debut ? 1450 : 600, "hold")) return;
+      if (repeat && !debut) progress.discover("repeatJokerSeen");
+      if (debut) {
+        if (!await cue("JK", "拿起", "firstTear", 1750, "hold")) return;
+        if (!await cue("JK", "撕毀", "tearing", 1700, "tear")) return;
+        if (!await cue("JK", "撕毀", "afterTear", 1450, "torn")) return;
+        progress.discover("firstTearSeen", ...(repeat ? ["repeatJokerSeen"] : []));
+      } else if (tear) {
+        if (!await cue("JK", "撕毀", playerAction.card === "JK" ? "refused" : "discard", 1350, "tear")) return;
+      } else {
+        const line = !seen.firstJokerPlayed ? "firstFlip" : state.lastTear ? "flipAgain" : "flip";
+        if (!await cue("JK", "發動", line, 1100, "flip")) return;
+      }
+      state.lastTear = tear;
+    } else if (special === "jesta") {
+      const debut = !seen.firstDoubleSeen;
+      if (actions.length === 1) {
+        if (!await cue(first.card, "翻開", debut ? "single" : "tease", 1150)) return;
+      } else {
+        if (!await cue(first.card, debut ? "翻開" : "①", debut ? "single" : "cutin", debut ? 1050 : 720)) return;
+        if (debut && !await cue(first.card, "①", "surprise", 1300)) return;
+        if (debut && !await cue(first.card, "①", "double", 950)) return;
+        if (!await cue(actions[1].card, "②", debut ? "double" : "encore", debut ? 900 : 720, "second")) return;
+        if (debut) progress.discover("firstDoubleSeen");
+      }
+    } else {
+      if (!await cue(first.card, "翻開", "cutin", 1150)) return;
+      if (first.card === "JK") queueCameo("jokerCutin");
+    }
+    cutin.hidden = true;
   };
 
   const settleMajorRound = async (event) => {
@@ -654,52 +747,55 @@
     if (state.phase !== "function" || !playerAction.card || !playerAction.position) return;
     const fromKeyboard = event.detail === 0;
     const match = matchVersion;
-
-    const cpuAction = state.pendingFunction;
+    const cpuActions = state.pendingFunction;
     const context = strategyContext();
     const before = { cpuBoard: state.round.cpuBoard, playerBoard: state.round.playerBoard };
-    const mine = rules.resolveDisplayBoard(state.round, {}, playerAction);
-    const after = rules.resolveDisplayBoard(state.round, cpuAction, playerAction);
-
+    const after = rules.resolveDisplayBoard(state.round, cpuActions, playerAction);
     setPhase("settling");
     cancelDealerLines();
     functionControls.hidden = true;
     laneViews.forEach((view) => { view.target.hidden = true; });
-    statusEl.textContent = `你發動 ${functionCardLabel(playerAction.card)}，等待${activeDealer.name}翻開功能卡…`;
-    renderLanes(mine.cpuBoard, mine.playerBoard, { settled: before });
-    renderTally(mine.cpuBoard, mine.playerBoard);
-    showPlacement(playerAction, "player");
-    await pause(620);
+    // 先移除玩家單卡預演，再依真正的順位移動牌。
+    renderLanes(before.cpuBoard, before.playerBoard);
+    renderTally(before.cpuBoard, before.playerBoard);
+    statusEl.textContent = `你選擇 ${moveLabel(playerAction)}，等待${activeDealer.name}翻牌…`;
+    await pause(350);
+    if (match !== matchVersion) return;
+    await revealCards(cpuActions, playerAction, match);
     if (match !== matchVersion) return;
 
-    statusEl.textContent = `${activeDealer.name}發動 ${functionCardLabel(cpuAction.card)}（第 ${romanPositions[cpuAction.position - 1]} 路）`;
-    showCutin(cpuAction.card);
-    await pause(1150);
-    if (match !== matchVersion) return;
-    cutin.hidden = true;
-    if (cpuAction.card === "JK") queueCameo("jokerCutin");
-
-    renderLanes(after.cpuBoard, after.playerBoard, { settled: before });
-    renderTally(after.cpuBoard, after.playerBoard);
-    showPlacement(cpuAction, "cpu");
-    table.classList.remove("is-settling");
-    void table.offsetWidth;
-    table.classList.add("is-settling");
-    await pause(680);
-    if (match !== matchVersion) return;
+    const order = after.events.map(effectLabel).join(" → ");
+    debug?.showOrder(order);
+    for (const [i, step] of after.steps.entries()) {
+      if (debug?.stepping) await debug.waitForStep();
+      if (match !== matchVersion) return;
+      statusEl.textContent = `結算 ${i + 1}/${after.steps.length}　${effectLabel(step.event)}`;
+      renderLanes(step.cpuBoard, step.playerBoard, { settled: before });
+      renderTally(step.cpuBoard, step.playerBoard);
+      showPlacement(step.event, step.event.side);
+      table.classList.remove("is-settling");
+      void table.offsetWidth;
+      table.classList.add("is-settling");
+      await pause(590);
+      if (match !== matchVersion) return;
+      if (step.event.side === "cpu" && context.firstJoker) progress.discover("firstJokerPlayed");
+    }
 
     const { cpuWins, playerWins, roundWinner, winner } = rules.finishMajorRound(
-      state.match, after, cpuAction.card, playerAction.card,
+      state.match, after, cpuActions, playerAction,
     );
+    state.played.push(...cpuActions.map((action) => ({ ...action, round: state.match.majorRound })));
     const record = {
       id: `${state.matchId}.${state.match.majorRound}`,
       matchId: state.matchId,
       stageId: activeDealer.id,
+      stagePhase: activeDealer.awakened ? 2 : 1,
       majorRound: state.match.majorRound,
       recordedAt: Date.now(),
       deal: state.match.deal,
       context: { ...context, useCampaignHistory: Boolean(state.opponent.useCampaignHistory) },
-      cpuAction,
+      cpuActions,
+      events: after.events,
       playerAction,
       cpuWins,
       playerWins,
@@ -711,9 +807,7 @@
     renderMatch();
     renderMatchPoint();
 
-    const placements =
-      `你：${functionCardLabel(playerAction.card)}（${romanPositions[playerAction.position - 1]}）｜` +
-      `${activeDealer.name}：${functionCardLabel(cpuAction.card)}（${romanPositions[cpuAction.position - 1]}）。`;
+    const placements = `你：${moveLabel(playerAction)}｜${activeDealer.name}：${cpuActions.map(moveLabel).join("、")}。`;
 
     let seal = seals[roundWinner];
     let title = {
@@ -738,9 +832,12 @@
       majorRoundEl.textContent = "對局結束";
 
       if (matchWinner === "player") {
-        progress.recordWin(activeDealer.id, state.match.majorScore);
-        const nextStage = catalog.nextAfter(activeDealer);
-        if (nextStage?.isExtraStage) {
+        progress.recordWin(activeDealer.id, state.match.majorScore, activeDealer.awakened);
+        const nextStage = activeDealer.awakened ? null : catalog.nextAfter(activeDealer);
+        if (activeDealer.awakened) {
+          title = `覺醒通關！你擊敗了${activeDealer.name}`;
+          advanceButton.textContent = "再戰覺醒";
+        } else if (nextStage?.isExtraStage) {
           title = `${activeDealer.stageLabel} 通關！⚠️ 不速之客踹門亂入——`;
           advanceButton.textContent = `迎戰 EXTRA 亂入：${nextStage.name}`;
         } else if (activeDealer.isExtraStage) {
@@ -778,7 +875,7 @@
     resultSeal.dataset.tone = seal.tone;
     resultTitle.textContent = title;
     resultDetail.textContent = detail;
-    statusEl.textContent = "";
+    statusEl.textContent = cpuActions.length > 1 ? `觸發順序　${order}` : "";
     roundResult.hidden = false;
     arena.dataset.outcome = seal.tone;
     resultSeal.style.animation = "none";
@@ -840,6 +937,7 @@
   });
 
   const startMajorRound = () => {
+    debug?.beginRound(state.match);
     setPhase("number");
     state.round = rules.createNumberRound(state.match.deal);
     state.mindReadLines = 0;
@@ -890,18 +988,26 @@
     else say("dealt", "thinking");
   };
 
-  const resetMatch = () => {
+  const resetMatch = (scenario) => {
     cancelPending();
     state.matchId = window.crypto.randomUUID?.() ?? window.crypto.getRandomValues(new Uint32Array(4)).join("-");
     state.firedCameos = new Set();
-    state.match = rules.createMatch(activeDealer.deck);
+    state.match = rules.createMatch(activeDealer.deck, activeDealer.functionPlay);
     state.opponent = dealerStrategy.create(activeDealer, state.match.deal, history);
     state.majorResults = [];
+    state.played = [];
+    state.lastTear = false;
+    if (scenario && debug) debug.prepare(state, scenario);
     startMajorRound();
   };
 
-  const enterStage = (dealerId, { showIntro = true } = {}) => {
-    activeDealer = catalog.byId(dealerId) ?? catalog.defaultDealer;
+  const enterStage = (dealerId, { showIntro = true, awakened = false } = {}) => {
+    const dealer = catalog.byId(dealerId) ?? catalog.defaultDealer;
+    if (awakened && !["ready", "cleared"].includes(progress.phase2Status(catalog.list, dealerId))) return;
+    activeDealer = awakened ? catalog.awaken(dealer) : dealer;
+    debug?.select(activeDealer);
+    introDialog.classList.toggle("is-awakening", awakened);
+    introStart.textContent = awakened ? "重新發牌" : "入座開局";
     preloadDealerAssets(activeDealer);
     applyDealerTheme(activeDealer);
     lobby.hide();
@@ -909,6 +1015,8 @@
 
     const url = new URL(window.location.href);
     url.searchParams.set("dealer", activeDealer.id);
+    if (progress.debug && awakened) url.searchParams.set("phase", "2");
+    else url.searchParams.delete("phase");
     window.history.replaceState({}, "", url);
 
     resetMatch();
@@ -923,6 +1031,7 @@
   // ---- Event bindings ------------------------------------------------------
 
   const lobby = window.ChallengeLobby.create({ dealers: catalog.list, progress, history, enterStage });
+  const debug = progress.debug ? window.ChallengeDebug.create({ catalog, progress, enterStage, resetMatch }) : null;
 
   backToLobbyBtn.addEventListener("click", openLobby);
   resultLobbyBtn.addEventListener("click", openLobby);
@@ -964,9 +1073,11 @@
   });
 
   // Deep links provide direct practice access regardless of lobby progress.
-  const requested = new URLSearchParams(window.location.search).get("dealer");
-  if (requested && catalog.byId(requested)) {
-    enterStage(requested, { showIntro: true });
+  const params = new URLSearchParams(window.location.search);
+  const requested = catalog.byId(params.get("dealer"));
+  const awakened = progress.debug && params.get("phase") === "2";
+  if (requested && (!awakened || requested.phase2?.enabled)) {
+    enterStage(requested.id, { awakened });
   } else {
     openLobby();
   }

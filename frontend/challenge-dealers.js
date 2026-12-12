@@ -3,7 +3,7 @@
 // 設計原則：
 // - 表層呈現為神秘復古的地下撲克沙龍（頭上無角、賭館紋章道具）。
 // - 裏設定（惡魔真身）透過桌後陰影微微晃動的獨立尾巴層、偶爾露餡的台詞
-//   以及預留的 phase2 欄位埋下伏筆，日後可直接擴充二階段覺醒或裏關。
+//   以及 phase2 欄位設定的覺醒事件呈現。
 // - 立繪與背景皆讀自 frontend/assets/dealers/<id>/，未來若人工精修或重繪，
 //   直接覆蓋同名圖檔即可無痛升級，無需更動程式。
 (() => {
@@ -35,10 +35,16 @@
         cardBackEnd: "#240a12",
       },
       sheet: "../docs/character-sheets/tiko-sheet.jpg",
-      // 預留二階段／裏關覺醒設定（對照 docs/character-sheets/tiko-sheet.jpg 右側）
       phase2: {
-        enabled: false,
+        enabled: true,
         title: "紅磚牌廊・醒覺真身",
+        hint: "「要是連一局都拿不到……我可就藏不住了。」",
+        tagline: "發條停了。這次，換我用真正的模樣陪你玩。",
+        deck: { cpu: { functions: ["J", "J", "J", "J"] } },
+        lines: {
+          intro: ["你還真回來啦！這回可要看仔細囉。"],
+          cutin: ["發條再轉一圈！啊，我是不是說溜嘴了？", "嘿！你的眼睛跟得上嗎？"],
+        },
       },
       lines: {
         intro: [
@@ -141,8 +147,16 @@
       },
       sheet: "../docs/character-sheets/vesper-sheet.jpg",
       phase2: {
-        enabled: false,
+        enabled: true,
         title: "紫帷舞台・幽火真身",
+        hint: "「讓我連一幕都贏不了，才有資格看幕後。」",
+        tagline: "謝幕之後，才輪到今晚真正的魔術。",
+        deck: { cpu: { functions: ["Q", "Q", "Q", "Q"] } },
+        algorithm: "vesper",
+        lines: {
+          intro: ["我已經替你想過幾種拆穿我的方法了。"],
+          cutin: ["你盯著的地方，正是我要你看的。", "那一步，我也想到了。"],
+        },
       },
       lines: {
         intro: [
@@ -245,8 +259,16 @@
       },
       sheet: "../docs/character-sheets/morga-sheet.jpg",
       phase2: {
-        enabled: false,
+        enabled: true,
         title: "玫瑰大廳・零和真身",
+        hint: "「讓我的勝場停在零，天秤另一端就會現形。」",
+        tagline: "玫瑰的刺藏在哪裡？再靠近一點。",
+        deck: { cpu: { functions: ["K", "K", "K", "K"] } },
+        algorithm: "morga",
+        lines: {
+          intro: ["哪一路你最有把握？我很好奇。"],
+          cutin: ["你替我留了一張好牌。", "現在，看看天秤偏向哪邊。"],
+        },
       },
       lines: {
         intro: [
@@ -351,8 +373,25 @@
       },
       sheet: "../docs/character-sheets/rouge-sheet.jpg",
       phase2: {
-        enabled: false,
+        enabled: true,
         title: "緋絲秘廳・提線真身",
+        hint: "「要是我一局都沒贏，這些絲線會牽向哪裡呢？」",
+        tagline: "門已經關上了。讓我看看，你究竟有多了解我。",
+        deck: { cpu: { functions: ["JK", "JK", "JK", "JK"] } },
+        algorithm: "rouge",
+        functionPlay: { cardsPerRound: 1, allowDiscard: true },
+        lines: {
+          intro: ["你有沒有想過，猜中我的心思要付出什麼代價？"],
+          repeat: ["怎麼了？很意外又看到這張牌嗎？"],
+          firstTear: ["你是不是以為……我只會反轉一切？"],
+          tearing: ["很抱歉，這一局，我什麼都不會做。"],
+          afterTear: ["怎麼了？這不在你的計算之內嗎？"],
+          discard: ["誰規定拿到好牌，就一定要打出去呢？", "哎呀，你好像很期待我用這張牌呢。"],
+          refused: ["可惜，我沒說我要陪你一起翻呀。"],
+          firstFlip: ["讓我們交換一下立場吧。"],
+          flip: ["這次是真的喔。", "借我一下你的勝利吧。"],
+          flipAgain: ["你以為我這次也會撕掉？"],
+        },
       },
       lines: {
         intro: [
@@ -463,8 +502,23 @@
       },
       sheet: "../docs/character-sheets/jesta-sheet.jpg",
       phase2: {
-        enabled: false,
+        enabled: true,
         title: "裂幕狂想・燃焰鬼牌真身",
+        hint: "「想看壓軸？先試試讓本大人一局都贏不了呀！」",
+        tagline: "燈光！掌聲！這次可別急著謝幕呀！",
+        deck: { cpu: { functions: ["J", "Q", "K", "JK", "J", "Q", "K", "JK"] } },
+        algorithm: "jesta",
+        functionPlay: { minCards: 1, maxCards: 2, allowDiscard: false },
+        cameoEvents: {},
+        lines: {
+          intro: ["睜大眼睛，眨眼就錯過囉！"],
+          cutin: ["噹噹！輪到本大人的表演啦！", "這張先送你！"],
+          single: ["怎麼啦？這樣就夠了呀～", "這張就能讓你大吃一驚囉！"],
+          tease: ["第二張？嘻嘻，不給你看！", "對付你，這張就夠啦～"],
+          surprise: ["欸？你以為這樣就結束了？"],
+          double: ["誰說我只能出一張呀！"],
+          encore: ["安可！", "再來一張！"],
+        },
       },
       // 右下角露玖吐槽小框框連動事件表（詳見第 6 節）
       cameoEvents: {
@@ -587,6 +641,13 @@
   window.ChallengeDealers = {
     list: dealers,
     byId,
+    awaken(dealer) {
+      if (!dealer.phase2?.enabled) throw new RangeError("此包廂尚未開放覺醒");
+      return {
+        ...dealer, ...dealer.phase2, awakened: true, difficultyLabel: "覺醒",
+        lines: { ...dealer.lines, ...dealer.phase2.lines },
+      };
+    },
     nextAfter(dealer) {
       const index = dealers.indexOf(dealer);
       return index >= 0 ? dealers[index + 1] ?? null : null;

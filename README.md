@@ -51,6 +51,8 @@ rouge: {
 
 關卡卡片的結構在 `frontend/challenge.html` 的 `#stage-card-template`。`frontend/challenge-lobby.js` 負責填入角色資料、切換自由挑關與匯出牌譜。`frontend/challenge-progress.js` 依角色列表順序判斷解鎖，並沿用瀏覽器的 `one2five.campaign.v2` 存檔。最佳比分先比大局勝差，勝差相同時保留玩家勝場較多的一筆。可執行 `node tests/test_challenge_progress.js` 驗證存檔相容與關卡解鎖。
 
+五關都已開放覺醒戰。本機開啟 [通關頁](frontend/challenge.html)，在大廳底部選「開發跳關」即可直接測試。一般遊戲需先通關五桌，再依序滿足各桌的完勝條件。詳見[關卡機制與跳關操作](docs/GAME_MODES_AND_DECKS.md)及[覺醒戰平衡測試](docs/AWAKENING_BALANCE.md)。
+
 ## 電腦出牌策略
 
 網頁版的電腦採用規則式隨機策略，普通與進階模式皆可選擇初階、中階或高階。初階與中階會評估剩餘牌、目前比分與後續盤面，再加入常態分布雜訊。高階不加雜訊：它把每次出牌當成雙方同時選擇的賽局，精確求出混合策略，只在對手模型實際猜中玩家時才偏向反制。

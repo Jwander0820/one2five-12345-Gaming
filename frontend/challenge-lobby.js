@@ -6,6 +6,16 @@
     const template = find("#stage-card-template");
     const freePlay = find("#free-play-toggle");
     const exportButton = find("#export-history-btn");
+    const debugToggle = find("#debug-toggle");
+    debugToggle.hidden = !progress.local;
+    if (progress.debug) {
+      freePlay.hidden = true;
+      debugToggle.href = "./challenge.html";
+      debugToggle.textContent = "退出開發跳關";
+      find(".lobby-header .lobby-tools").prepend(debugToggle);
+      find(".lobby-footer p").textContent = "開發跳關中。測試進度與牌譜只保留至重新整理或退出。";
+      find("#reset-progress-btn").textContent = "重設測試進度";
+    }
 
     const stageCard = ({ dealer, previous, record, unlocked }) => {
       const card = template.content.firstElementChild.cloneNode(true);
@@ -39,6 +49,18 @@
       button.disabled = !unlocked;
       button.textContent = record ? "再次挑戰" : unlocked ? "推門入座" : "未解鎖";
       button.addEventListener("click", () => enterStage(dealer.id));
+      const status = progress.phase2Status(dealers, dealer.id);
+      if (status === "hint") {
+        part("hint").textContent = dealer.phase2.hint;
+      } else if (status === "ready" || status === "cleared") {
+        const event = document.createElement("button");
+        event.type = "button";
+        event.className = "cta-ghost stage-card-event";
+        event.textContent = progress.debug ? "跳至二階段"
+          : status === "cleared" ? "◆ 覺醒已通關 · 再戰" : "✦ 異樣的動靜";
+        event.addEventListener("click", () => enterStage(dealer.id, { awakened: true }));
+        part("body").append(event);
+      }
       return card;
     };
 
@@ -47,7 +69,8 @@
       freePlay.setAttribute("aria-pressed", String(progress.freePlay));
       find("#free-play-state").textContent = progress.freePlay ? "開" : "關";
       find("#lobby-banner").hidden = !progress.allCleared(dealers);
-      find("#lobby-kicker").textContent = stages.some(({ dealer }) => dealer.isExtraStage)
+      find("#lobby-kicker").textContent = progress.debug ? "DEBUG · 開發跳關 · 不寫入正式紀錄"
+        : stages.some(({ dealer }) => dealer.isExtraStage)
         ? "THE FIFTH PARLOR · 1~5 五重心理博弈"
         : "THE FIFTH PARLOR · 四花色心理博弈";
       grid.replaceChildren(...stages.map(stageCard));
@@ -64,7 +87,8 @@
     exportButton.addEventListener("click", () => {
       const rounds = history.listRounds();
       if (!rounds.length) return;
-      const file = new Blob([JSON.stringify({ schemaVersion: 1, rounds }, null, 2)], { type: "application/json" });
+      const payload = window.ChallengeHistory.forExport(rounds, progress.debug);
+      const file = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
       const url = URL.createObjectURL(file);
       const link = document.createElement("a");
       link.href = url;

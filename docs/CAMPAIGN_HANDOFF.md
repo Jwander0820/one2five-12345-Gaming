@@ -52,7 +52,8 @@
 - `frontend/assets/` 下的 JPG、JPEG、PNG 與 WebP 可隨專案提交。牌面、桌布、立繪與特寫路徑集中在 `frontend/game-assets.js`，替換範例見 [README](../README.md#替換遊戲素材)。
 
 ### 通關模式前端程式（已全面重構）
-- `frontend/challenge-dealers.js`：五關角色資料、色票、尾巴、紋章、台詞、AI 分層與吐槽事件。第四、五關的 `phase2.enabled` 為 `false`。
+- `frontend/challenge-dealers.js` 管理五關角色資料、外觀、台詞及覺醒設定。五位關主都已啟用 `phase2`。
+- `frontend/awakened-strategy.js` 註冊維斯帕、莫爾迦、露玖和潔絲塔的覺醒策略。緹可沿用特殊手牌策略。`frontend/challenge-debug.js` 提供本機測試面板。
 - `frontend/challenge.html`：四關起始、第五關隱藏的選關大廳（`#lobby`），單屏對戰舞台（`#arena`）、記分板紋章、獨立尾巴（`#dealer-tail`）、露玖吐槽框與原生 `<dialog>`。
 - `frontend/challenge.css`：完整桌機 `100dvh` 單屏排版、手機直向（`≤760px`）綠桌下移記分板／立牌重排、獨立尾巴與翻牌動畫、`@starting-style` top-layer 轉場與 `prefers-reduced-motion` 支援。
 - `frontend/challenge.js`：管理對戰流程與 `?dealer=<id>` 入口。大廳卡片與自由挑關操作在 `frontend/challenge-lobby.js`，解鎖與 `one2five.campaign.v2` 存檔由 `frontend/challenge-progress.js` 處理。荷官出牌偏好由 `frontend/dealer-strategy.js` 處理，數字相剋與功能牌結算共用 `frontend/game-rules.js`。先過露玖即可由勝利視窗直達潔絲塔。吐槽事件依序顯示，離開或重開會清掉排程。
@@ -100,8 +101,8 @@
 3. **【進階演出（可選）】音效與卡牌交換位移動畫**：
    - 加入輕量 Web Audio 合成音效（發牌、翻牌、翻牌記分板跳動、Cut-in 衝擊音、火漆印蓋章，附靜音開關）。
    - 功能卡結算時加入卡牌實際交換位移動畫（FLIP transition）。
-4. **【二階段／裏關擴充（預留）】**：
-   - 依三張三視圖右側的「黑影＋惡魔角＋魔化瞳孔」造型產出 `phase2` 差分立繪，串接至 `challenge-dealers.js` 的 `phase2` 欄位，第一階段打完結算後才演出變身，再用二階段專屬手牌另開大局。牌組機制留給玩家在交手時發現，詳見[玩法靈感 1](GAMEPLAY_IDEAS_01.md)。
+4. **【二階段／裏關擴充】**
+   - 五桌已開放選角事件，暫用原立繪搭配剪影。後續可依三視圖補上覺醒立繪。解鎖條件與設定見[牌組與關卡](GAME_MODES_AND_DECKS.md)，試玩重點見[平衡測試](AWAKENING_BALANCE.md)。
 5. **【提交上線】Commit 並推送 GitHub Pages**：
    - `.gitignore` 白名單已設定好，檢視 `git status` 後即可提交。
 
