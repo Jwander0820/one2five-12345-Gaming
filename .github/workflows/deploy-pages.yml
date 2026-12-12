@@ -1,9 +1,8 @@
 name: Deploy frontend to GitHub Pages
 
+# Manual release only: pushing to main runs ci.yml but does not deploy.
+# Trigger from the Actions tab or: gh workflow run deploy-pages.yml --ref main
 on:
-  push:
-    branches:
-      - main
   workflow_dispatch:
 
 permissions:

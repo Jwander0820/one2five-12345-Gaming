@@ -1,0 +1,58 @@
+name: CI
+
+# Runs the full verification suite on every push to main without deploying.
+# Deployment is manual: see deploy-pages.yml.
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Verify strategy
+        run: python -m unittest discover -s tests -p "test_*.py" -v
+
+      # The expert search solves many small games per move, so the suite uses
+      # fewer games per scenario than the unit tests' own thresholds rely on.
+      - name: Run headless strategy benchmark
+        run: python backend/computer_strategy.py --simulate 200 --benchmark suite --seed 12345
+
+      - name: Run exact strategy research checks
+        run: python backend/strategy_research.py
+
+      - name: Generate static strategy policy
+        run: python backend/computer_strategy.py --export frontend/assets/generated
+
+      - name: Verify game rules
+        run: node tests/test_game_rules.js
+
+      - name: Verify campaign progress
+        run: node tests/test_challenge_progress.js
+
+      - name: Verify campaign decks and opponents
+        run: node tests/test_campaign_decks.js
+
+      - name: Verify awakened campaign
+        run: node tests/test_awakening.js
+
+      - name: Verify browser strategy runtime
+        run: node tests/test_computer_strategy_runtime.js
